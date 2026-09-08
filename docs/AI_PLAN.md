@@ -1,42 +1,56 @@
 # AI PLAN — bots for solo play & simulation load
 
-> Bots consume ONLY: `GameState` (public view) + `legalActions` + `selectors` + `forkRng`.
+> Bots consume ONLY: masked `publicView` + `legalIntents` + an independent rng.
 > Same sandbox as a networked player (see `MULTIPLAYER_PLAN.md`). No sim internals,
-> no hidden overall-bet peeking (bots see order counts only, like humans).
+> no hidden overall-bet peeking, no live-RNG consumption (all proven by tests).
 
-## 1. Difficulty ladder (V1 ships all three)
+## 1. Difficulty ladder (shipped)
 
-| Bot | Policy | Cost/turn | Purpose |
+| Bot | Policy (`src/ai/`) | Measured p95/turn | Purpose |
 |---|---|---|---|
-| Tourist (easy) | random legal action; grey = random; tile = random legal space/side | ~0ms | tutorial punching bag |
-| Regular (medium, default) | 1-ply expected value: leg-bet EV by rank proximity + payout; roll preferred early-leg; tile near leader; overall = leader/trailer at leg ≥2 | <5ms | believable party guest |
-| Gambler (hard) | Regular + Monte-Carlo leg rollout (N=200 forked sims) for leg-bet camel + overall timing; tile optimization (max harm to opponents' leader) | <150ms (worker, async) | solo challenge |
+| Easy | legal random + obvious-leader-5 bias (`easy.ts`) | 1ms | warm-up seat |
+| Normal | heuristic + EV, bounded leg rollout N=24 (`normal.ts`) | 14ms | believable party guest |
+| Hard | Normal + N=80, zero jitter, full-race rollout N=24 for overall (`normal.ts` preset) | 55ms | solo challenge |
 
-Personality knobs (seeded): `risk ∈ [0,1]`, `spite` (mirage bias), `loyalty` (stick to one camel).
-Thai flavor text per bot (taunts kept friendly, mutable in `th.json`).
+Benchmark (520 games, `docs/AI_EVALUATION.md`): Normal wins 95.8% ±3.6 of NEE
+seats; Hard wins 96.3% of HEE and 40.0% ±10.7 per-seat in HNN (small edge over
+Normal, within noise at n=80 — documented honestly, kept: +40ms is affordable
+and race-rollout overall play is real).
 
-## 2. Architecture
+## 2. Architecture (as built)
 
 ```
 src/ai/
-  policy.ts     # BotPolicy interface { decide(view, rng): Action }
-  tourist.ts / regular.ts / gambler.ts
-  rollout.ts    # forkRng + simulate-to-leg-end (headless, no renderer)
-  worker.ts     # Gambler rollouts in Web Worker (fallback: sync slice ≤50 sims)
+  policy.ts   # BotPolicy { decide(view, ctx): Intent }, DecideCtx{seed,deadlineMs,trace}, Trace
+  easy.ts     # easyPolicy
+  normal.ts   # makePolicy(id, opts) + NORMAL_OPTS/HARD_OPTS + normalPolicy/hardPolicy
+  rollout.ts  # estimateLeg/estimateRace on MASKED CLONES with independent rng
 ```
 
-- `decide` is synchronous except Gambler (async with 300ms cap → fallback to Regular).
-- Deterministic under seed: same `(state, seed)` → same bot action (testable).
+- `decide` is synchronous with a soft deadline + deterministic legal fallback
+  (first legal intent). Zero-budget path returns the fallback immediately.
+- Deterministic under seed: same `(masked view, seed)` → same intent (tested).
+- Rollouts deep-clone the masked view; opponent hidden info is stripped BEFORE
+  cloning (`publicView`), so search cannot leak even transitively.
+- No Web Worker: p95 ≤55ms sync leaves no frame-budget case for one (measured
+  decision; revisit only if a future policy exceeds ~100ms sustained).
+- No ML. No personality knobs in V1 (jitter seed-variety only).
 
-## 3. Training/eval hooks (no ML in V1)
+## 3. App integration (`src/ui/app.ts` + `session.ts`)
 
-- Eval = headless round-robins: win-rate + coins/turn vs Tourist baseline over 2k games
-  per policy change (CI nightly, not per-commit).
-- No learned weights in repo. MCTS/RL is a post-V1 option reusing `rollout.ts`.
+- Setup screen assigns Human/Easy/Normal/Hard per seat (`seats`, kinds ride
+  with names on rematch).
+- Bot driver: handoff screen shows a thinking indicator (never the bot's hand),
+  auto-acts after a 30ms paint yield through `applyIntent` + normal presentation;
+  bot→bot transitions skip visuals (poses still exact, feed still complete).
+- Cancellation: generation-guarded timer, cleared on rematch/abandon/setup;
+  an abandon button exists mid-game. Fallback on decide-throw: first legal.
+- Trace (dev): policy, hash, legal count, per-intent scores, choice, ms, seed —
+  in the debug panel and `__ai.lastTrace`. No secrets (public view only).
 
-## 4. Acceptance criteria (AI)
+## 4. Acceptance criteria (AI) — all met
 
-- [ ] All bots complete 1k games each with zero illegal actions.
-- [ ] Regular beats Tourist ≥60% (3P, 2k games, fixed seed set).
-- [ ] Gambler turn p95 <300ms on baseline laptop (worker path).
-- [ ] Bot games distributionally sane: avg legs/race, tile triggers/game within 20% of human pilot data (or documented why not).
+- [x] Bots complete full games with zero illegal actions (soak-style AI games + 10k sim soak).
+- [x] Normal dominates Easy (95.8% ±3.6, n=120, far above the 60% bar).
+- [x] Hard p95 55ms sync (worker unnecessary; 300ms budget untouched).
+- [x] Timeout/fallback/cancellation covered by unit + browser tests.

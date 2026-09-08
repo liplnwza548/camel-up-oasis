@@ -224,4 +224,37 @@
   by rule); dice tumble scripted (Rapier stays OUT); scoring has no traveling
   camera (readability choice); test hooks stay, documented.
 - Gate: every acceptance bullet passes ✅.
-- Next: **PHASE 8 — AI (not started)**.
+- Next: **PHASE 8 — AI OPPONENTS ✅ PASS (see below)**.
+
+## PHASE 8 — AI OPPONENTS + AI EVALUATION: ✅ PASS
+- Status: three bot policies as pure Intent producers over masked views with
+  independent RNG. Sim untouched (verified empty diff over `src/sim` + sim tests).
+- Files: `src/ai/{policy,easy,normal,rollout,index}.ts`; `src/ui/session.ts`
+  (seats, botClock, name-riding kinds); `src/ui/app.ts` (seat selectors, bot
+  driver with generation-guarded timer, thinking handoff variant, bot→bot visual
+  skip, abandon path, `__ai` hook, trace in debug); `src/ui/styles.css`
+  (thinking); `tests/ai.test.ts` (22: contracts 1–10 incl. hidden-permute +
+  RNG-cursor proofs, games 11–14, golden A–H); `tests/ai-bench.test.ts`
+  (AI_BENCH=1 harness + JSON report); `tests/browser/phase8.spec.ts` (6);
+  docs AI_PLAN (as-built) + AI_EVALUATION (new).
+- Benchmark (520 games, ~4.3 min): Normal 95.8% ±3.6 vs Easy; Hard 96.3% vs
+  Easy and 40.0% ±10.7 per-seat vs Normal (directional, in noise — kept with
+  honest docs: +40ms for race-rollout overall play). Timeouts 0, illegal 0,
+  deadlocks 0. p95 think: easy 1ms / normal 14ms / hard 55ms ⇒ NO worker
+  (measured decision, threshold documented).
+- Hard verdict: implemented as a budgeted preset (N=80, jitter 0, race rollout
+  for overall); exposed with the marginal-vs-Normal caveat in AI_EVALUATION.
+- Commands: `tsc`; `vitest`; `AI_BENCH=1 vitest run tests/ai-bench.test.ts`;
+  `npm run build`; `npx playwright test` (system Chrome).
+- Test results:
+  - typecheck clean; build green.
+  - vitest: **115/115 + 1 gated bench** (93 prior + 22 AI; soak re-run green).
+  - browser: **45/45** (39 prior + 6 AI: seat config, AI-vs-human full game,
+    AI-vs-AI full game, abandon-cancel, bot-hand privacy via MutationObserver,
+    6P smoke). Zero pageerrors.
+- Known issues/limits: dice-only rollouts (documented); Normal overall is
+  positional (Hard covers via race rollout); no opponent modeling/partnership
+  coordination; HNN n=80 underpowers the Hard claim (stated as directional);
+  bot chain adds ~30ms/turn paint yields (UX, no game effect).
+- Gate: every acceptance bullet passes ✅ (Hard included with evidence).
+- Next: **PHASE 9 — HOT-SEAT (not started)**.

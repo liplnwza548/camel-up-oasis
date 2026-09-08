@@ -5,6 +5,13 @@ import {
   activePlayer, createGame, tryDispatch,
 } from '../sim/index.js';
 import type { GameEvent, GameState, Intent } from '../sim/index.js';
+import type { SeatKind } from '../ai/policy.js';
+
+export interface Seat {
+  playerId: string;
+  name: string;
+  kind: SeatKind;
+}
 
 export interface Session {
   state: GameState;
@@ -14,20 +21,46 @@ export interface Session {
   rejected: string | null;
   /** Events committed by the most recent intent. */
   lastEvents: GameEvent[];
+  /** Seat controllers (human/bot) by player id. */
+  seats: Seat[];
+  /** Monotonic bot-decision counter (deterministic decide seeds). */
+  botClock: number;
 }
 
 export function randomSeed(): number {
   return (Math.random() * 0x7fffffff) | 0;
 }
 
-export function createSession(playerCount: number, names: string[], seed: number): Session {
+export function createSession(
+  playerCount: number, names: string[], seed: number, kinds: SeatKind[] = [],
+): Session {
   const state = createGame(seed, playerCount, names);
+  // Names are the stable user identity across the setup shuffle: kinds ride
+  // with names (duplicate names share the first kind — documented edge).
+  const kindByName = new Map(names.map((n, i) => [n, kinds[i] ?? 'human' as SeatKind]));
+  const seats: Seat[] = state.players.map((p) => ({
+    playerId: p.id,
+    name: p.name,
+    kind: kindByName.get(p.name) ?? 'human',
+  }));
   return {
     state,
     handoffFor: activePlayer(state).id,
     rejected: null,
     lastEvents: [],
+    seats,
+    botClock: 0,
   };
+}
+
+export function seatKind(s: Session, playerId: string): SeatKind {
+  return s.seats.find((x) => x.playerId === playerId)?.kind ?? 'human';
+}
+
+/** Independent decide seed: match seed mixed with the monotonic bot clock. */
+export function nextBotSeed(s: Session): number {
+  s.botClock += 1;
+  return ((s.state.seed ^ Math.imul(s.botClock, 2654435761)) >>> 0);
 }
 
 export function confirmHandoff(s: Session): void {
@@ -65,8 +98,13 @@ export function applyIntent(s: Session, intent: Intent): ApplyResult {
   return { events, ok: true };
 }
 
-/** Rematch: same players, fresh seed. */
+/** Rematch: same names+kinds, fresh seed (kinds ride with names). */
 export function rematch(s: Session, seed: number): Session {
-  const names = s.state.players.map((p) => p.name);
-  return createSession(s.state.playerCount, names, seed);
+  const pairs = s.seats.map((x) => [x.name, x.kind] as const);
+  return createSession(
+    s.state.playerCount,
+    pairs.map(([n]) => n),
+    seed,
+    pairs.map(([, k]) => k),
+  );
 }

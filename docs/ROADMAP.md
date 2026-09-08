@@ -79,5 +79,8 @@ scoring → selectors/serialize → harness → fixtures → fuzz green` before 
   Next: **PHASE 7 — PREMIUM TABLETOP FEEL** ✅ PASS (motion polish, tumble,
   under-insertion, scoring ceremony, audio/FX restraint, UI/Thai/a11y polish,
   measured perf; details in IMPLEMENTATION_STATUS.md).
-  Next: **PHASE 8 — AI** (gated, not started: Easy legal-move, Normal heuristic/EV,
-  Hard only if justified — all via normal Intents, bots use publicView only).
+  Next: **PHASE 8 — AI OPPONENTS** ✅ PASS (easy/normal/hard Intent producers,
+  520-game benchmark, thinking UX, cancellation; details below).
+  Next: **PHASE 9 — HOT-SEAT** (gated, not started: pass-and-play is functional
+  today via handoff screens — Phase 9 hardens private-visibility boundaries,
+  per-player views, and current-player ownership UX).

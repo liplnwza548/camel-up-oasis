@@ -8,12 +8,25 @@ import type {
   BetCategory, GameEvent, GameState, Intent, RacingColor, Side,
 } from '../sim/index.js';
 import {
-  applyIntent, confirmHandoff, createSession, passDevice, randomSeed, rematch,
+  applyIntent, confirmHandoff, createSession, nextBotSeed, passDevice, randomSeed, rematch, seatKind,
 } from './session.js';
 import type { Session } from './session.js';
+import { easyPolicy, hardPolicy, normalPolicy } from '../ai/index.js';
+import type { BotPolicy, SeatKind, Trace } from '../ai/index.js';
 import { TableApp } from '../renderer/table.js';
 import type { CameraCue } from '../renderer/interact.js';
 import './styles.css';
+
+const POLICIES: Record<Exclude<SeatKind, 'human'>, BotPolicy> = {
+  easy: easyPolicy,
+  normal: normalPolicy,
+  hard: hardPolicy,
+};
+const BOT_BUDGET: Record<Exclude<SeatKind, 'human'>, number> = {
+  easy: 25,
+  normal: 250,
+  hard: 1000,
+};
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => (
@@ -57,7 +70,7 @@ const CAMEL_TH: Record<string, string> = {
 };
 const camelName = (c: string): string => `${CAMEL_TH[c] ?? c} (${c})`;
 
-interface SetupDraft { count: number; names: string[]; seed: string }
+interface SetupDraft { count: number; names: string[]; kinds: SeatKind[]; seed: string }
 
 export class App {
   root: HTMLElement;
@@ -67,9 +80,19 @@ export class App {
   glFailed: string | null = null;
   lastCue: CameraCue | null = null;
   session: Session | null = null;
-  draft: SetupDraft = { count: 3, names: ['ผู้เล่น 1', 'ผู้เล่น 2', 'ผู้เล่น 3'], seed: String(randomSeed()) };
+  draft: SetupDraft = {
+    count: 3,
+    names: ['ผู้เล่น 1', 'ผู้เล่น 2', 'ผู้เล่น 3'],
+    kinds: ['human', 'human', 'human'],
+    seed: String(randomSeed()),
+  };
   tileSide: Side = 'CHEER';
   overallCat: BetCategory = 'WINNER';
+  private botTimer: ReturnType<typeof setTimeout> | null = null;
+  private botGen = 0;
+  private aiFlashes = 0;
+  private aiThinkMs: number[] = [];
+  private aiLastTrace: Trace | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -144,6 +167,12 @@ export class App {
       beatKinds: () => this.table?.lastBeatKinds() ?? [],
       dustPeak: () => (this.table as unknown as { dustPeak?: () => number })?.dustPeak?.() ?? null,
     };
+    (window as unknown as { __ai: unknown }).__ai = {
+      flashes: () => this.aiFlashes,
+      thinkMs: () => [...this.aiThinkMs],
+      lastTrace: () => this.aiLastTrace,
+      seats: () => this.session?.seats.map((x) => ({ id: x.playerId, kind: x.kind })) ?? [],
+    };
   }
 
   /** 3D debug snapshot: selection, camera, camel logic->world mapping, stats. */
@@ -168,8 +197,9 @@ export class App {
     return 'turn';
   }
 
-  start(count: number, names: string[], seed: number): void {
-    this.session = createSession(count, names, seed);
+  start(count: number, names: string[], seed: number, kinds: SeatKind[] = []): void {
+    this.cancelBot();
+    this.session = createSession(count, names, seed, kinds);
     this.tileSide = 'CHEER';
     this.overallCat = 'WINNER';
     this.render();
@@ -185,11 +215,13 @@ export class App {
   /**
    * Hand committed events to the presenter (event-driven presentation).
    * Test pipeline (tryIntent) skips this and snaps — same sim, no show.
+   * `instant`: bot->bot transitions snap immediately (still exact).
    */
-  private present(events: GameEvent[]): void {
+  private present(events: GameEvent[], instant = false): void {
     if (!this.session || !this.table || this.glFailed) return;
     try {
       this.table.playEvents(events, this.session.state);
+      if (instant) this.table.skipPresentation();
       this.render();
     } catch (e) {
       this.glFailed = String(e);
@@ -204,6 +236,7 @@ export class App {
     else this.screenHost.innerHTML = this.viewGameOver();
     this.wire();
     this.syncTable();
+    this.maybeBotAct();
   }
 
   /** Project sim state into the 3D table (renderer is a pure adapter). */
@@ -274,9 +307,19 @@ export class App {
 
   // ---------------- setup ----------------
   viewSetup(): string {
-    const nameInputs = Array.from({ length: this.draft.count }, (_, i) =>
-      `<label>ชื่อ P${i}: <input data-testid="name-${i}" data-name="${i}" value="${esc(this.draft.names[i] ?? '')}" /></label>`,
-    ).join('');
+    const seatKinds: { v: SeatKind; label: string }[] = [
+      { v: 'human', label: 'คน' },
+      { v: 'easy', label: 'บอท ง่าย' },
+      { v: 'normal', label: 'บอท ปกติ' },
+      { v: 'hard', label: 'บอท เก่ง' },
+    ];
+    const nameInputs = Array.from({ length: this.draft.count }, (_, i) => {
+      const opts = seatKinds.map((k) =>
+        `<option value="${k.v}"${(this.draft.kinds[i] ?? 'human') === k.v ? ' selected' : ''}>${k.label}</option>`,
+      ).join('');
+      return `<label>ชื่อ P${i}: <input data-testid="name-${i}" data-name="${i}" value="${esc(this.draft.names[i] ?? '')}" />` +
+        ` <select data-testid="seat-kind-${i}" data-kind="${i}">${opts}</select></label>`;
+    }).join('');
     const counts = [3, 4, 5, 6, 7, 8].map((n) =>
       `<option value="${n}"${n === this.draft.count ? ' selected' : ''}>${n} คน</option>`,
     ).join('');
@@ -299,6 +342,16 @@ export class App {
         s.lastEvents.map((e) => `<div>${esc(describeEvent(e))}</div>`).join('')
       }</div>`
       : '';
+    const kind = seatKind(s, p.id);
+    if (kind !== 'human') {
+      // Bot turn: thinking indicator only — the bot's hand is never rendered.
+      return `<div id="screen-handoff">
+        <h2 data-testid="handoff-name">${esc(p.name)} (${p.id}) กำลังคิด…</h2>
+        <div id="thinking" data-testid="thinking">🤖 บอท (${kind}) กำลังเลือก…</div>
+        ${result}
+        ${this.viewPresentBar()}
+      </div>`;
+    }
     return `<div id="screen-handoff">
       <h2 data-testid="handoff-name">ส่งเครื่องให้ ${esc(p.name)} (${p.id})</h2>
       <p>อย่าให้คนอื่นเห็นมือ/แทงลับของคุณ</p>
@@ -395,6 +448,7 @@ export class App {
         money: Object.fromEntries(st.players.map((p) => [p.id, p.money])),
         stacks: st.stacks, revealed: st.revealed, logLength: st.log.length,
         latest: st.log[st.log.length - 1] ?? null,
+        aiTrace: this.aiLastTrace,
       }, null, 1))}</pre>
       <details><summary>public view (${me.id})</summary><pre>${esc(JSON.stringify(view))}</pre></details>
       <details><summary>3D table</summary><pre id="debug-3d">${esc(this.tableDebug())}</pre></details></details>` : '';
@@ -425,6 +479,7 @@ export class App {
       ${this.viewPresentBar()}
       ${this.viewConfirmBar()}
       <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
+      <button data-testid="abandon-game" id="abandon-game">เลิกเกมนี้</button>
       <h3>Feed</h3><div id="feed">${feed}</div>
       ${debug}
     </div>`;
@@ -441,6 +496,60 @@ export class App {
     </div>`;
   }
 
+  /** Bot driver: auto-act bot seats through the normal Intent pipeline. */
+  private maybeBotAct(): void {
+    const s = this.session;
+    if (!s || !s.handoffFor || s.state.phase !== 'PLAYER_TURN') return;
+    if (this.table?.presenting) return; // chain after presentation via onDone
+    const kind = seatKind(s, s.handoffFor);
+    if (kind === 'human' || this.botTimer) return;
+    const gen = this.botGen;
+    const botId = s.handoffFor;
+    this.botTimer = setTimeout(() => {
+      this.botTimer = null;
+      if (gen !== this.botGen) return; // cancelled (rematch/setup/restart)
+      const cur = this.session;
+      if (!cur || cur.state.phase !== 'PLAYER_TURN' || cur.handoffFor !== botId) return;
+      if (seatKind(cur, botId) === 'human') return;
+      const policy = POLICIES[seatKind(cur, botId) as Exclude<SeatKind, 'human'>];
+      const t0 = Date.now();
+      let intent: Intent;
+      let trace: Trace | undefined;
+      try {
+        const view = publicView(cur.state, botId);
+        const ctx = {
+          playerId: botId,
+          seed: nextBotSeed(cur),
+          deadlineMs: BOT_BUDGET[seatKind(cur, botId) as Exclude<SeatKind, 'human'>],
+          trace: {} as Trace,
+        };
+        intent = policy.decide(view, ctx);
+        trace = ctx.trace;
+      } catch {
+        // Deterministic fallback: always a legal Intent (never deadlocks).
+        const legal = legalIntents(cur.state, botId);
+        intent = legal[0]!;
+      }
+      this.aiFlashes += 1;
+      this.aiThinkMs.push(Date.now() - t0);
+      if (trace && trace.chosen) this.aiLastTrace = trace;
+      const r = applyIntent(cur, intent);
+      this.table?.interaction?.revalidate();
+      this.render();
+      // Instant visuals when no human watches the transition (bot->bot):
+      // poses still snap exactly; feed still logs every GameEvent.
+      const next = cur.state.phase === 'PLAYER_TURN' ? activePlayer(cur.state).id : null;
+      this.present(r.events, !!next && seatKind(cur, next) !== 'human');
+    }, 30); // yield-to-paint only; no gameplay effect
+  }
+
+  private cancelBot(): void {
+    this.botGen += 1;
+    if (this.botTimer) {
+      clearTimeout(this.botTimer);
+      this.botTimer = null;
+    }
+  }
   /** 3D confirm bar: SELECT -> PREVIEW -> CONFIRM -> DISPATCH (Phase 5). */
   viewConfirmBar(): string {
     const ctl = this.table?.interaction;
@@ -503,12 +612,20 @@ export class App {
         while (this.draft.names.length < this.draft.count) {
           this.draft.names.push(`ผู้เล่น ${this.draft.names.length + 1}`);
         }
+        while (this.draft.kinds.length < this.draft.count) {
+          this.draft.kinds.push('human');
+        }
         this.render();
       };
     }
     qAll('[data-name]').forEach((el) => {
       (el as HTMLInputElement).onchange = () => {
         this.draft.names[Number((el as HTMLElement).dataset.name)] = (el as HTMLInputElement).value;
+      };
+    });
+    qAll('[data-kind]').forEach((el) => {
+      (el as HTMLSelectElement).onchange = () => {
+        this.draft.kinds[Number((el as HTMLElement).dataset.kind)] = (el as HTMLSelectElement).value as SeatKind;
       };
     });
     const start = q('#start-game');
@@ -518,13 +635,17 @@ export class App {
         const seed = /^-?\d+$/.test(seedRaw.trim()) ? Number(seedRaw) : randomSeed();
         const names = Array.from({ length: this.draft.count },
           (_, i) => (this.draft.names[i] ?? '').trim() || `ผู้เล่น ${i + 1}`);
-        this.start(this.draft.count, names, seed);
+        const kinds = Array.from({ length: this.draft.count },
+          (_, i) => this.draft.kinds[i] ?? 'human' as SeatKind);
+        this.start(this.draft.count, names, seed, kinds);
       };
     }
     const hc = q('#handoff-confirm');
     if (hc && this.session) hc.onclick = () => { confirmHandoff(this.session!); this.render(); };
     const pd = q('#pass-device');
     if (pd && this.session) pd.onclick = () => { passDevice(this.session!); this.render(); };
+    const ab = q('#abandon-game');
+    if (ab) ab.onclick = () => { this.cancelBot(); this.session = null; this.render(); };
 
     qAll('[data-act]').forEach((el) => {
       el.onclick = () => this.submit({ type: (el as HTMLElement).dataset.act as 'ROLL' });
@@ -601,11 +722,12 @@ export class App {
     const rm = q('#rematch');
     if (rm && this.session) {
       rm.onclick = () => {
+        this.cancelBot();
         this.session = rematch(this.session!, randomSeed());
         this.render();
       };
     }
     const bs = q('#back-setup');
-    if (bs) bs.onclick = () => { this.session = null; this.render(); };
+    if (bs) bs.onclick = () => { this.cancelBot(); this.session = null; this.render(); };
   }
 }
