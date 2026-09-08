@@ -21,10 +21,17 @@ export function buildBoard(): BoardRefs {
   const group = new THREE.Group();
   const spaceMeshes = new Map<number, THREE.Mesh>();
 
-  // Table + desert ground (original diorama dressing)
+  // Table + edge trim (darker beams give the miniature-table read) + desert ground
   const table = slab(26, 1, 26, '#7a5230');
   table.position.y = -0.75;
   group.add(table);
+  for (const [w, d, x, z] of [
+    [26.6, 0.5, 0, 13.05], [26.6, 0.5, 0, -13.05], [0.5, 26.6, 13.05, 0], [0.5, 26.6, -13.05, 0],
+  ] as const) {
+    const trim = slab(w, 1.1, d, '#4e342e');
+    trim.position.set(x, -0.75, z);
+    group.add(trim);
+  }
   const ground = new THREE.Mesh(new THREE.CircleGeometry(34, 48), mat('#d9b77c'));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -1.26;

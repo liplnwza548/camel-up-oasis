@@ -124,6 +124,7 @@ export class TableApp {
         camels: this.camels,
         pyramid: this.pyramid,
         findDice: (key) => this.findDice(key),
+        findCoins: (owner) => this.findCoins(owner),
         dust: this.dust,
         audio: this.audio,
         tweens: this.tweens,
@@ -308,6 +309,15 @@ export class TableApp {
     }));
   }
 
+  /** Child-mesh counts per camel (accessibility audit: stripe patterns differ). */
+  camelParts(): { color: CamelColor; parts: number }[] {
+    return [...this.camels.entries()].map(([color, g]) => {
+      let n = 0;
+      g.traverse(() => { n += 1; });
+      return { color, parts: n };
+    });
+  }
+
   counts(): { camels: number; spaces: number } {
     let spaces = 0;
     this.scene.traverse((o) => { if (o.userData.kind === 'space') spaces++; });
@@ -365,6 +375,10 @@ export class TableApp {
     return this.presenter?.lastBeats.length ?? 0;
   }
 
+  lastBeatKinds(): string[] {
+    return this.presenter?.lastBeats.map((b) => b.kind) ?? [];
+  }
+
   dustPeak(): number {
     return this.dust?.peak ?? 0;
   }
@@ -375,6 +389,16 @@ export class TableApp {
     this.dice.group.traverse((o) => {
       const u = o.userData as Record<string, unknown>;
       if (u.kind === 'die' && u.revealed === true && u.die === key) out.push(o);
+    });
+    return out;
+  }
+
+  /** Top coin mesh of a player's stack (scoring-ceremony pulse target). */
+  private findCoins(owner: string): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    this.props.group.traverse((o) => {
+      const u = o.userData as Record<string, unknown>;
+      if (u.kind === 'coins' && u.owner === owner) out.push(o);
     });
     return out;
   }

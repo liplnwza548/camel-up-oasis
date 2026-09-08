@@ -13,6 +13,16 @@ export function mat(color: string): THREE.MeshStandardMaterial {
   return m;
 }
 
+/** Coin metal (shared): warm gold, low roughness — reads as metal, costs nothing. */
+export function coinMat(): THREE.MeshStandardMaterial {
+  let m = cache.get('__coin') as THREE.MeshStandardMaterial | undefined;
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: '#f4d03f', roughness: 0.32, metalness: 0.65 });
+    cache.set('__coin', m);
+  }
+  return m;
+}
+
 export const CAMEL_COLORS: Record<string, string> = {
   RED: '#c0392b', YELLOW: '#e6c619', GREEN: '#27ae60', BLUE: '#2471a3',
   PURPLE: '#7d3c98', BLACK: '#2b2b2b', WHITE: '#e8e4da',
@@ -35,7 +45,11 @@ export function checkerTexture(): THREE.CanvasTexture {
 }
 
 /** Die-face texture: colored bg + pips (original, canvas-drawn). */
+const dieTexCache = new Map<string, THREE.CanvasTexture>();
 export function dieFaceTexture(bg: string, pips: number): THREE.CanvasTexture {
+  const key = `${bg}:${pips}`;
+  let t = dieTexCache.get(key);
+  if (t) return t;
   const c = document.createElement('canvas');
   c.width = 64; c.height = 64;
   const g = c.getContext('2d')!;
@@ -52,7 +66,20 @@ export function dieFaceTexture(bg: string, pips: number): THREE.CanvasTexture {
     g.arc(x, y, 7, 0, Math.PI * 2);
     g.fill();
   }
-  const t = new THREE.CanvasTexture(c);
+  t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  dieTexCache.set(key, t);
   return t;
+}
+
+/** Shared die-face materials (bounded set: 5 colors x pips + grey variants). */
+const dieMatCache = new Map<string, THREE.MeshStandardMaterial>();
+export function dieFaceMaterial(bg: string, pips: number): THREE.MeshStandardMaterial {
+  const key = `${bg}:${pips}`;
+  let m = dieMatCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ map: dieFaceTexture(bg, pips), roughness: 0.6 });
+    dieMatCache.set(key, m);
+  }
+  return m;
 }

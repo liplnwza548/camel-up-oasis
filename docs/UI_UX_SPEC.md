@@ -94,3 +94,18 @@ Controls: drag orbit, wheel zoom (clamped), R = reset to tabletop. No camera eve
 - [ ] Full game playable with renderer disabled (DOM fallback board).
 - [ ] Keyboard-only full game completable. Reduced-motion passes.
 - [ ] No WebGL-canvas-only text (screenshot audit).
+
+## 8. Phase 7 as-built notes (UI polish + Thai + a11y)
+
+- FAST = ×0.45 presentation-duration multiplier (planner estimates, tween/camera
+  timings). NORMAL ≈ theatrical-but-concise (roll ≤ ~2s); skip = instant resolve
+  to sim-determined poses. Speed never affects sim/RNG/events/scores/order.
+- Thai typography: system Thai-capable stack (`Segoe UI`/Tahoma/Noto),
+  line-height 1.75 (tone marks never clip), tabular numerals for money,
+  `white-space: nowrap` on board chips, `lang="th"` on root. Feed/standings keep
+  color IDENTIFIERS as text (ม่วง/ฟ้า/...) alongside swatches — never color-only.
+- Hierarchy: banner highlight, legend emphasis, button hover/selected/disabled
+  states, `:focus-visible` ring, feed row separators + 14px size. No new
+  persistent clutter (present-bar/confirm-bar are contextual only).
+- 3D identity backstop: stripe-count patterns per camel + crazy blankets;
+  browser-audited (`camelParts` distinct across the 5 racing camels).

@@ -188,4 +188,40 @@
   authoritative sim, reliable camera return, exact stack visuals, ±1 effects,
   readable finish, green sim suite, green browser suite, green build, no perf
   regression, no rules in animation).
-- Next: **PHASE 7 — PREMIUM TABLETOP FEEL (not started)**.
+- Next: **PHASE 7 — PREMIUM TABLETOP FEEL ✅ PASS (see below)**.
+
+## PHASE 7 — PREMIUM TABLETOP FEEL: ✅ PASS
+- Status: polish only — planner/presenter/sim architectures unchanged, sim
+  untouched (verified: `git diff ebdea0c..HEAD` shows zero changes under
+  `src/sim` and all Phase 0–2 sim tests).
+- Files: `src/renderer/present.ts` (tumble/under/pulseCoins/gold-fx beats);
+  `src/renderer/presenter.ts` (anticipation/travel/waddle/land phases, deterministic
+  steps, pyramid wobble, tumble spin/drop, coin bounce, tighter framings);
+  `src/renderer/audio.ts` (`step`); `src/renderer/{materials,dice}.ts` (coin metal,
+  cached faces/materials, shared die geo — leak fix); `src/renderer/{scene,board,
+  camels}.ts` (fill light, trim, stripe-count identity); `src/renderer/table.ts`
+  (`camelParts`, `dustPeak` hooks); `src/ui/styles.css` (hierarchy, Thai-safe type,
+  vignette, focus states); `tests/present.test.ts` (+8: scenario I, new beats,
+  tween/audio smoke); `tests/browser/phase7.spec.ts` (10 tests / 16 checks).
+  Docs: all six updated (event-vs-presentation distinction explicit).
+- Bugs found by measurement/tests (all fixed): per-turn GPU leak (31→12 tex);
+  `under` paired to the WRONG landing (log order is STACK_LANDED *before*
+  CAMEL_MOVED — look-behind fix, caught by new unit test, would have shown
+  rise-from-below on wrong moves).
+- Commands: `tsc`; `vitest`; `npm run build`; `npx playwright test` (system Chrome).
+- Test results:
+  - typecheck clean; build green.
+  - vitest: **93/93** (85 prior + 8 new; soak re-run green).
+  - browser: **39/39** (29 prior + 10 premium: motion/stack final-state,
+    under-order, tumble plan+landing, scoring ceremony, full finish, camera,
+    fast/skip/RM exactness, mute persistence, a11y cues, skip-mid-tumble purity).
+    Zero pageerrors.
+- Performance (measured, headless): 5P mid-game **76 fps · 348 calls · 6.0k tris
+  · 153 geo · 12 tex** vs Phase 4 **67 · 282 · 5.3k · 137 · 4** — delta explained
+  (stripes/trim × shadow pass), tris ~2% of budget, textures now bounded. No
+  unacceptable regression; nothing removed for perf reasons.
+- Known issues/limits: motion is polished-tween (no ragdoll/nothing physical —
+  by rule); dice tumble scripted (Rapier stays OUT); scoring has no traveling
+  camera (readability choice); test hooks stay, documented.
+- Gate: every acceptance bullet passes ✅.
+- Next: **PHASE 8 — AI (not started)**.

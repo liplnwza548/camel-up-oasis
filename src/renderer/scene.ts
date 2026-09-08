@@ -19,7 +19,7 @@ export function buildScene(canvas: HTMLCanvasElement): SceneRefs {
   scene.background = new THREE.Color('#f2c879');
   scene.fog = new THREE.Fog('#f2c879', 34, 70);
 
-  const hemi = new THREE.HemisphereLight('#fff4e0', '#8a6d3b', 0.9);
+  const hemi = new THREE.HemisphereLight('#fff4e0', '#8a6d3b', 1.05);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight('#fff2d9', 1.6);
   sun.position.set(10, 16, 6);
@@ -31,5 +31,9 @@ export function buildScene(canvas: HTMLCanvasElement): SceneRefs {
   sun.shadow.camera.bottom = -12;
   sun.shadow.camera.far = 45;
   scene.add(sun);
+  // Warm bounce fill (no shadows): lifts the shadow side of pieces cheaply.
+  const fill = new THREE.DirectionalLight('#ffd9a0', 0.35);
+  fill.position.set(-8, 6, -10);
+  scene.add(fill);
   return { renderer, scene };
 }

@@ -1,25 +1,46 @@
-/* UGLY PHASE: readability only, no polish. */
-body { font-family: system-ui, sans-serif; margin: 12px; background: #eee; color: #111; }
+/* Phase 7 polish: hierarchy + Thai-safe typography. Still restrained, no clutter. */
+body {
+  font-family: "Segoe UI", Tahoma, "Noto Sans Thai", "IBM Plex Sans Thai", system-ui, sans-serif;
+  margin: 12px;
+  background: #e8e2d4;
+  color: #1a1a1a;
+  /* Thai glyphs need vertical room (tone marks above/below must never clip) */
+  line-height: 1.75;
+  font-variant-numeric: tabular-nums; /* consistent money numerals */
+}
 #app { max-width: 1180px; }
+h1 { font-size: 22px; margin: 6px 0; }
+h2 { font-size: 19px; margin: 8px 0 4px; }
+h3 { font-size: 15px; margin: 10px 0 4px; color: #4e342e; }
+#banner-active { background: #fef9e7; border: 2px solid #7d6608; padding: 4px 10px; }
 #gl-host { position: relative; width: 100%; height: 52vh; min-height: 360px; background: #222; border: 2px solid #555; }
+/* subtle vignette: premium framing, zero GPU cost, never intercepts input */
+#gl-host::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 62%, rgba(60, 30, 0, 0.28) 100%);
+}
 #gl-canvas { cursor: default; }
-#perf { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,0.65); color: #0f0; font: 12px monospace; padding: 2px 6px; }
-#hint { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); background: rgba(20,20,20,0.85); color: #ffe; font-size: 14px; padding: 4px 12px; border-radius: 4px; pointer-events: none; max-width: 90%; }
+#perf { position: absolute; left: 6px; bottom: 6px; z-index: 2; background: rgba(0,0,0,0.65); color: #0f0; font: 12px monospace; padding: 2px 6px; }
+#hint { position: absolute; left: 50%; top: 8px; z-index: 2; transform: translateX(-50%); background: rgba(20,20,20,0.85); color: #ffe; font-size: 14px; padding: 4px 12px; border-radius: 4px; pointer-events: none; max-width: 90%; }
 #gl-fallback { color: #fff; padding: 20px; }
 #confirm-bar { border: 2px solid #7d6608; background: #fef9e7; padding: 6px 10px; margin: 6px 0; }
 #confirm-bar button { font-weight: bold; }
 #present-bar { margin: 6px 0; }
 #present-bar button { font-size: 13px; }
 #skip-btn { background: #f9ebea; border: 2px solid #922b21; font-weight: bold; }
-.cols { display: flex; gap: 16px; flex-wrap: wrap; }
+.cols { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .space { border: 1px solid #999; background: #fff; margin: 2px 0; padding: 2px 6px; }
-.camel { background: #ddd; padding: 0 4px; margin-right: 2px; }
-.tile { background: #ffd; border: 1px dashed #990; padding: 0 4px; }
-button { margin: 2px; padding: 4px 8px; cursor: pointer; }
-button:disabled { opacity: 0.4; cursor: default; }
-fieldset { margin: 6px 0; }
-#feed { border: 1px solid #999; background: #fff; max-height: 180px; overflow-y: auto; padding: 4px; }
+.camel { background: #ddd; padding: 0 4px; margin-right: 2px; white-space: nowrap; }
+.tile { background: #ffd; border: 1px dashed #990; padding: 0 4px; white-space: nowrap; }
+button { margin: 2px; padding: 5px 10px; cursor: pointer; font: inherit; border-radius: 4px; border: 1px solid #777; background: #fff; }
+button:hover:not(:disabled) { background: #f0e6cc; }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible { outline: 3px solid #2e86c1; outline-offset: 1px; }
+fieldset { margin: 6px 0; border: 1px solid #999; border-radius: 4px; }
+fieldset legend { font-weight: bold; padding: 0 6px; }
+#feed { border: 1px solid #999; background: #fff; max-height: 190px; overflow-y: auto; padding: 6px 8px; font-size: 14px; }
+#feed div { padding: 1px 0; border-bottom: 1px dotted #ddd; }
 #toast-error { background: #fdd; border: 1px solid red; padding: 4px; margin: 4px 0; }
 table { border-collapse: collapse; background: #fff; }
-td, th { border: 1px solid #999; padding: 2px 8px; }
+td, th { border: 1px solid #999; padding: 3px 10px; }
 pre { background: #fff; border: 1px solid #999; max-height: 300px; overflow: auto; }

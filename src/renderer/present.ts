@@ -16,6 +16,8 @@ export interface MoveItem {
   spaces: number;
   dest: Vec3;
   rotY: number;
+  /** True when the matching STACK_LANDED inserts UNDER (boo shift). */
+  under: boolean;
 }
 
 export type Beat =
@@ -23,7 +25,9 @@ export type Beat =
   | { kind: 'cam'; shot: Exclude<ShotKind, 'none'>; holdMs: number }
   | { kind: 'move'; items: MoveItem[]; arc: number; shift: boolean }
   | { kind: 'pulse'; target: 'pyramid' | { tent: string }; scale: number }
-  | { kind: 'fx'; at: Vec3; n: number }
+  | { kind: 'tumble'; key: string }
+  | { kind: 'pulseCoins'; owner: string }
+  | { kind: 'fx'; at: Vec3; n: number; color?: string }
   | { kind: 'shake'; amp: number };
 
 export interface Plan {
@@ -66,21 +70,37 @@ export function planPresentation(
 
   // Each CAMEL_MOVED (die move or tile shift) becomes one move beat, chained
   // in event order; riders travel with the mover as a single unit.
-  for (const e of events) {
+  // `under` pairing: the sim logs STACK_LANDED immediately BEFORE its
+  // CAMEL_MOVED, so scan BACKWARD for the matching landing (a boo shift that
+  // inserts UNDERNEATH renders rise-from-below; TOP renders a normal hop).
+  const modeBefore = (fromIdx: number): 'TOP' | 'UNDER' | null => {
+    for (let j = fromIdx - 1; j >= 0; j--) {
+      const n = events[j]!;
+      if (n.kind === 'STACK_LANDED') return n.mode;
+      if (n.kind === 'CAMEL_MOVED') break;
+    }
+    return null;
+  };
+  for (let ei = 0; ei < events.length; ei++) {
+    const e = events[ei]!;
     switch (e.kind) {
-      case 'DIE_RELEASED':
+      case 'DIE_RELEASED': {
+        const key = e.die === 'GREY' ? 'GREY' : e.die;
         beats.push({ kind: 'audio', name: 'shake' });
         beats.push({ kind: 'audio', name: 'die' });
         beats.push({ kind: 'pulse', target: 'pyramid', scale: 1.15 });
+        beats.push({ kind: 'tumble', key });
         claim('dice');
         estMs += 350;
         break;
+      }
       case 'CAMEL_MOVED': {
         const t = targets.get(e.mover)!;
         const spaces = Math.abs(e.to - e.from);
+        const under = modeBefore(ei) === 'UNDER';
         beats.push({
           kind: 'move',
-          items: [{ color: e.mover, spaces, dest: { ...t.world }, rotY: t.rotY }],
+          items: [{ color: e.mover, spaces, dest: { ...t.world }, rotY: t.rotY, under }],
           arc: 0.55,
           shift: false,
         });
@@ -88,7 +108,7 @@ export function planPresentation(
         for (const c of e.carried) {
           const ct = targets.get(c)!;
           (beats[beats.length - 1] as { items: MoveItem[] }).items.push({
-            color: c, spaces, dest: { ...ct.world }, rotY: ct.rotY,
+            color: c, spaces, dest: { ...ct.world }, rotY: ct.rotY, under,
           });
         }
         beats.push({ kind: 'audio', name: 'hop' });
@@ -113,20 +133,27 @@ export function planPresentation(
         beats.push({ kind: 'audio', name: 'card' });
         break;
       case 'PAYOUT':
-        if (e.delta > 0) beats.push({ kind: 'audio', name: 'coin' });
+        if (e.delta > 0) {
+          beats.push({ kind: 'audio', name: 'coin' });
+          beats.push({ kind: 'pulseCoins', owner: e.playerId });
+        }
         break;
       case 'PARTNER_COPY':
         beats.push({ kind: 'audio', name: 'coin' });
+        beats.push({ kind: 'pulseCoins', owner: e.playerId });
         break;
       case 'LEG_ENDED':
         beats.push({ kind: 'audio', name: 'score' });
         break;
-      case 'RACE_FINISHED':
+      case 'RACE_FINISHED': {
         shot = 'finish'; // top camera priority: overrides dice/action
         beats.push({ kind: 'audio', name: 'fanfare' });
+        const champ = targets.get(e.ranking[0]!);
+        if (champ) beats.push({ kind: 'fx', at: { ...champ.world }, n: 6, color: '#f7dc6f' });
         if (!opts.reducedMotion) beats.push({ kind: 'shake', amp: 0.12 });
         estMs += 1400;
         break;
+      }
       case 'OVERALL_REVEALED':
       case 'GAME_OVER':
         beats.push({ kind: 'audio', name: 'fanfare' });

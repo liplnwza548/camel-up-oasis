@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { CamelColor, GameEvent } from '../sim/index.js';
 import { planPresentation, SPEED_FACTOR } from './present.js';
 import type { Beat, MoveItem, Plan, ShotKind, Targets } from './present.js';
-import { TweenEngine, easeInOut, easeOut } from './tween.js';
+import { TweenEngine, easeInOut, easeLinear, easeOut } from './tween.js';
 import type { AudioEngine } from './audio.js';
 import type { AudioName } from './audio.js';
 import { DustPool } from './fx.js';
@@ -24,6 +24,7 @@ export interface PresenterRefs {
   camels: ReadonlyMap<CamelColor, THREE.Group>;
   pyramid: THREE.Object3D;
   findDice: (key: string) => THREE.Object3D[];
+  findCoins: (owner: string) => THREE.Object3D[];
   dust: DustPool;
   audio: AudioEngine;
   tweens: TweenEngine;
@@ -44,13 +45,13 @@ export interface PlayOpts {
 const shotPose = (shot: Exclude<ShotKind, 'none'>, moves: MoveItem[]): { pos: Vec3; tgt: Vec3 } => {
   if (shot === 'dice') {
     return {
-      pos: { x: PYRAMID_ANCHOR.x, y: 4.4, z: PYRAMID_ANCHOR.z + 5.4 },
-      tgt: { x: PYRAMID_ANCHOR.x, y: 0.6, z: PYRAMID_ANCHOR.z },
+      pos: { x: PYRAMID_ANCHOR.x + 0.6, y: 3.8, z: PYRAMID_ANCHOR.z + 4.8 },
+      tgt: { x: PYRAMID_ANCHOR.x, y: 0.7, z: PYRAMID_ANCHOR.z + 0.4 },
     };
   }
   if (shot === 'finish') {
     const f = finishAnchor();
-    return { pos: { x: f.x, y: 5.2, z: f.z + 7.2 }, tgt: { x: f.x, y: 0.6, z: f.z } };
+    return { pos: { x: f.x - 3.5, y: 5.5, z: f.z + 8.0 }, tgt: { x: f.x, y: 0.6, z: f.z } };
   }
   const d = moves[0]?.dest ?? PYRAMID_ANCHOR;
   return { pos: { x: d.x + 2.6, y: 4.6, z: d.z + 5.6 }, tgt: { x: d.x, y: 0.5, z: d.z } };
@@ -161,12 +162,83 @@ export class Presenter {
         for (const o of objs) {
           const s0 = o.scale.x;
           const peak = s0 * beat.scale;
-          tweens.add(180, (k) => {
+          this.blocked += 1;
+          tweens.add(this.scaled(180), (k) => {
             const s = k < 0.5 ? s0 + (peak - s0) * (k * 2) : peak - (peak - s0) * ((k - 0.5) * 2);
             o.scale.setScalar(s);
-          }, easeOut, () => o.scale.setScalar(s0));
+          }, easeOut, () => {
+            o.scale.setScalar(s0);
+            this.blocked -= 1;
+          });
         }
-        this.defer();
+        // pyramid acknowledgement wobble (deterministic sine, restored after)
+        if (beat.target === 'pyramid' && !this.reducedMotion) {
+          const py = this.refs.pyramid;
+          this.blocked += 1;
+          tweens.add(this.scaled(350), (k) => {
+            py.rotation.z = Math.sin(k * Math.PI * 3) * 0.06 * (1 - k);
+          }, easeLinear, () => {
+            py.rotation.z = 0;
+            this.blocked -= 1;
+          });
+        }
+        this.waitDrain();
+        break;
+      }
+      case 'tumble': {
+        // Scripted reveal: the die (already snapped to its tent by sync) flies
+        // from the pyramid mouth with a deterministic spin and lands exactly
+        // on its sim-determined face. Result decided by sim long before this.
+        const meshes = this.refs.findDice(beat.key);
+        if (meshes.length === 0 || this.reducedMotion) {
+          this.defer();
+          break;
+        }
+        for (const m of meshes) {
+          const ex = m.position.x;
+          const ey = m.position.y;
+          const ez = m.position.z;
+          const er = m.rotation.y;
+          const sx = 0;
+          const sy = 1.9;
+          const sz = 1.15;
+          this.blocked += 1;
+          tweens.add(this.scaled(480), (k) => {
+            m.position.set(
+              sx + (ex - sx) * k,
+              sy + (ey - sy) * k + Math.sin(k * Math.PI) * 0.55,
+              sz + (ez - sz) * k,
+            );
+            m.rotation.y = er + k * Math.PI * 4;
+            m.scale.setScalar(0.4 + 0.6 * k);
+          }, easeOut, () => {
+            m.position.set(ex, ey, ez);
+            m.rotation.y = er;
+            m.scale.setScalar(1);
+            this.blocked -= 1;
+          });
+        }
+        this.waitDrain();
+        break;
+      }
+      case 'pulseCoins': {
+        // Scoring ceremony, lightweight: owner's coin stack bounces + clink.
+        const meshes = this.refs.findCoins(beat.owner);
+        if (meshes.length === 0) {
+          this.defer();
+          break;
+        }
+        for (const m of meshes) {
+          this.blocked += 1;
+          tweens.add(this.scaled(300), (k) => {
+            const bump = Math.sin(k * Math.PI);
+            m.scale.set(1 - 0.1 * bump, 1 + 0.35 * bump, 1 - 0.1 * bump);
+          }, easeOut, () => {
+            m.scale.set(1, 1, 1);
+            this.blocked -= 1;
+          });
+        }
+        this.waitDrain();
         break;
       }
       case 'fx':
@@ -175,27 +247,74 @@ export class Presenter {
         break;
       case 'move': {
         const dur = this.moveDur(beat);
-        for (const item of beat.items) {
+        const rm = this.reducedMotion;
+        beat.items.forEach((item, idx) => {
           const g = this.refs.camels.get(item.color);
-          if (!g) continue;
+          if (!g) return;
           const sx = g.position.x;
           const sy = g.position.y;
           const sz = g.position.z;
           const sr = g.rotation.y;
+          // UNDER-insertion rises from below into its exact sim slot.
+          const sy0 = item.under && !rm ? sy - 0.9 : sy;
           let dr = item.rotY - sr;
           while (dr > Math.PI) dr -= Math.PI * 2;
           while (dr < -Math.PI) dr += Math.PI * 2;
-          const arc = beat.arc;
+          const dx = item.dest.x - sx;
+          const dz = item.dest.z - sz;
+          const dist = Math.hypot(dx, dz) || 1;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const phase = idx * 0.6; // per-level sway offset keeps riders distinct
+          const wobbleAmp = rm ? 0 : 0.045 + idx * 0.008;
+          const stepsTotal = Math.max(item.spaces, 1);
+          let stepsFired = 0;
+          const stepAt = (u: number): void => {
+            if (rm || stepsTotal < 2) return;
+            const q = Math.floor(u * 4);
+            while (stepsFired < q && stepsFired < 3) {
+              stepsFired += 1;
+              this.refs.audio.play('step');
+            }
+          };
           this.blocked += 1;
           tweens.add(dur, (k) => {
-            g.position.x = sx + (item.dest.x - sx) * k;
-            g.position.z = sz + (item.dest.z - sz) * k;
-            g.position.y = sy + (item.dest.y - sy) * k + Math.sin(k * Math.PI) * arc;
-            g.rotation.y = sr + dr * k;
-          }, easeInOut, () => {
+            if (!rm && k < 0.15) {
+              // anticipation: dip back + squash
+              const u = easeOut(k / 0.15);
+              g.position.x = sx - nx * 0.12 * u;
+              g.position.z = sz - nz * 0.12 * u;
+              g.position.y = sy0;
+              const sq = Math.sin(u * Math.PI) * 0.08;
+              g.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
+            } else if (k < 0.85 || rm) {
+              // travel: arc + waddle (synchronized unit, phased sway)
+              const u = rm ? 1 : (k - 0.15) / 0.7;
+              const e = easeInOut(Math.min(Math.max(u, 0), 1));
+              g.position.x = sx + dx * e;
+              g.position.z = sz + dz * e;
+              const baseY = sy0 + (item.dest.y - sy0) * e;
+              g.position.y = baseY + (rm ? 0 : Math.sin(e * Math.PI) * beat.arc);
+              g.rotation.z = rm ? 0 : Math.sin(e * Math.PI * 2 * stepsTotal + phase) * wobbleAmp;
+              g.scale.set(1, 1, 1);
+              stepAt(e);
+            } else {
+              // landing: squash + recover, exact sim pose
+              const u = (k - 0.85) / 0.15;
+              g.position.set(item.dest.x, item.dest.y, item.dest.z);
+              const sq = Math.sin(u * Math.PI) * 0.1;
+              g.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
+              g.rotation.z *= 1 - u;
+            }
+            g.rotation.y = sr + dr * easeInOut(k);
+          }, easeLinear, () => {
+            g.position.set(item.dest.x, item.dest.y, item.dest.z);
+            g.rotation.y = item.rotY;
+            g.rotation.z = 0;
+            g.scale.set(1, 1, 1);
             this.blocked -= 1;
           });
-        }
+        });
         // block SEQUENCE until this move's tweens drain (polled in update)
         this.waitDrain();
         break;
@@ -230,10 +349,13 @@ export class Presenter {
 
   private moveDur(beat: { items: MoveItem[] }): number {
     const spaces = Math.max(...beat.items.map((i) => i.spaces), 1);
-    let ms = Math.min(1100, Math.max(400, 220 * spaces));
-    if (this.speed === 'fast') ms = Math.round(ms * SPEED_FACTOR);
-    if (this.reducedMotion) ms = 5;
-    return ms;
+    return this.scaled(Math.min(1100, Math.max(400, 220 * spaces)));
+  }
+
+  /** Speed/RM policy: FAST = ×0.45 duration multiplier (never touches sim). */
+  private scaled(ms: number): number {
+    if (this.reducedMotion) return 5;
+    return this.speed === 'fast' ? Math.max(5, Math.round(ms * SPEED_FACTOR)) : ms;
   }
 
   /** Continue SEQUENCE on the next update tick (lets fire-and-forget beats land). */

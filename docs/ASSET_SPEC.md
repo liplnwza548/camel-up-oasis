@@ -90,3 +90,17 @@ Reduction levers recorded for Phase 10: merge static board geo, share camel
 geometries, instance coins/cards. No post-processing. DPR capped at 2.
 Bundle note: three.js pushes the production chunk over 500 kB (Vite warning);
 code-split later if it matters (Phase 10).
+
+## 7. Phase 7 material/perf record (measured, headless Chromium/SwiftShader)
+
+- Changes: hemi 1.05 + warm fill light (no shadow), coin metalness
+  (shared `coinMat`), table edge trim, CSS vignette, stripe-count camel identity,
+  shared die geo + cached face textures/materials.
+- 5P mid-game: **76 fps · 348 calls · 6.0k tris · 153 geo · 12 tex**
+  (Phase 4 baseline 3P start: 67 · 282 · 5.3k · 137 · 4).
+  Call delta ≈ +30 from identity stripes/trim (×2 with shadow pass) — accepted:
+  tris still ~2% of budget, fps up (scene variance). No action taken (measure,
+  don't assume); levers remain §6's if ever needed.
+- Leak fixed by measurement: per-sync die textures/materials grew unbounded
+  (31 tex after 4 rolls) → finite caches + shared geo (12 tex after 8 rolls,
+  steady-state). Coins/cards/tiles were already shared; dust pool fixed at 24.

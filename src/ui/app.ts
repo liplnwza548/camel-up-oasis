@@ -107,6 +107,7 @@ export class App {
       counts: () => this.table?.counts() ?? null,
       stats: () => this.table?.stats() ?? null,
       camelReport: () => this.table?.camelReport() ?? null,
+      camelParts: () => this.table?.camelParts() ?? null,
       verifySync: () => this.table?.verifySync() ?? null,
       selected: () => this.table?.selectedInfo() ?? null,
       camera: () => this.table?.cameraState() ?? null,
@@ -140,6 +141,7 @@ export class App {
       speed: () => this.table?.speed ?? 'normal',
       setRM: (v: boolean) => this.table?.setReducedMotion(v),
       beats: () => this.table?.lastPlanBeats() ?? 0,
+      beatKinds: () => this.table?.lastBeatKinds() ?? [],
       dustPeak: () => (this.table as unknown as { dustPeak?: () => number })?.dustPeak?.() ?? null,
     };
   }

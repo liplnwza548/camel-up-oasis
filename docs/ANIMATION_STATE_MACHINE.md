@@ -31,3 +31,26 @@ IDLE ──enqueue(events)──► ACTION_PRESENTATION ──expand──► EV
   ceremony stays Phase 6+.
 - `InteractionController` state (armed/preview/selection) is presentation-only:
   never serialized, cleared on turn change, re-validated after dispatches.
+
+## Phase 7 — Event vs Presentation distinction (binding, explicit)
+- **GameEvents are authoritative and append-only.** The sim log is never
+  collapsed, deleted, reordered, or modified for presentation convenience —
+  skip/fast/reduced-motion operate on VISUALS only (tween completion, camera
+  restore, FX clear). Proven: skip-mid-flight hash/log equality tests.
+- **Presentation beats MAY merge/skip/collapse.** The planner may chain moves,
+  group audio, drop camera shots in FAST/RM; the executor may finishAll().
+  None of this touches `GameState`, RNG cursors, scores, or event ordering.
+- **Final-visual-state identity:** after COMPLETE/skip, camel meshes equal
+  `projectCamels(currentState)` exactly (DEV audit `verifySync`; browser asserts
+  every suite). If it ever mismatches, the bug is in presentation — never "fix"
+  by touching sim.
+- **FAST semantics:** duration multiplier ×0.45 on presentation timings ONLY
+  (planner `estMs`, tween durations, camera flies). Sim/RNG/events/scores/order
+  are bit-identical across speeds (same-seed replay hashes match by construction;
+  covered by determinism suite, speed-independent).
+- **Skip semantics:** resolve remaining beats instantly to target poses, restore
+  camera, clear FX, return control. Deterministic target = current projection.
+- **Camera restoration:** PLAYER pose saved at plan start, restored exactly at
+  COMPLETE/skip (browser drift asserts <0.05 world units).
+- **Reduced motion:** same targets, ~instant timings, no shake/wobble/camera
+  travel, no spin; usability and transitions preserved (dedicated browser test).

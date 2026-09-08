@@ -113,3 +113,21 @@ Budgets held (§2): roll path ≤ ~2s < 4s. Red-motion: durations → 5ms, no sh
 no camera moves, same end poses. Audio degrades silently (headless/denied).
 Perf: tweens bounded per plan; FX pool-capped (peak telemetered); hover 0
 raycasts/frame idle; measured suite deltas in IMPLEMENTATION_STATUS.
+
+## 10. Phase 7 polish record (all presentation-side; sim untouched)
+
+- Motion: anticipation dip + travel arc + per-level phased waddle + landing
+  squash + deterministic footstep ticks (≥2 spaces); UNDER-insertions rise from
+  below into exact sim slots (`under` lookahead on STACK_LANDED mode).
+- Dice: scripted tumble (spawn at pyramid mouth, 2-turn deterministic spin, drop
+  + pop onto the sim-determined tent/face); pyramid wobble acknowledgement.
+- Scoring ceremony (no camera): owner coin-stack bounce + coin clink; finish =
+  gold dust at winner pose + fanfare + sine shake.
+- Camera: tighter dice/action/finish framing; exact restore (drift <0.05).
+- Audio: added `step`; mute persisted; never blocks.
+- Materials/lights: hemi 1.05 + warm fill, coin metalness, table trim beams,
+  CSS vignette (zero GPU). Dice texture/material caches + shared geos fixed a
+  real per-turn GPU leak found by measurement (31 → 12 textures after 8 rolls).
+- Accessibility: stripe-COUNT identity per camel (1–5 racing, blanket shape for
+  crazy) + text names everywhere in DOM; focus-visible outlines; Thai-safe
+  line-height; tabular numerals.

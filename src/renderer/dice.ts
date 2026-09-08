@@ -3,7 +3,7 @@
 // Outcomes always come from sim/RNG; these meshes only present them.
 import * as THREE from 'three';
 import type { GameState, RacingColor } from '../sim/index.js';
-import { CAMEL_COLORS, dieFaceTexture, mat } from './materials.js';
+import { CAMEL_COLORS, dieFaceMaterial, mat } from './materials.js';
 import { tentAnchor } from './layout.js';
 
 export interface DiceRefs {
@@ -11,17 +11,20 @@ export interface DiceRefs {
   /** Rebuild dice presentation from authoritative state. */
   sync: (s: GameState) => void;
   meshes: THREE.Mesh[];
-}
+};
+
+// Shared die geometry: sync() rebuilds meshes every dispatch, so nothing here
+// may allocate per-rebuild except the Mesh shells themselves.
+let _dieGeo: THREE.BoxGeometry | null = null;
+const dieGeo = (): THREE.BoxGeometry => (_dieGeo ??= new THREE.BoxGeometry(0.34, 0.34, 0.34));
 
 function dieMesh(bg: string, pips: number | null): THREE.Mesh {
-  const geo = new THREE.BoxGeometry(0.34, 0.34, 0.34);
   let m: THREE.Mesh;
   if (pips === null) {
-    m = new THREE.Mesh(geo, mat('#8d6e63'));
+    m = new THREE.Mesh(dieGeo(), mat('#8d6e63'));
   } else {
-    const tex = dieFaceTexture(bg, pips);
-    const face = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
-    m = new THREE.Mesh(geo, [face, face, face, face, face, face]);
+    const face = dieFaceMaterial(bg, pips);
+    m = new THREE.Mesh(dieGeo(), [face, face, face, face, face, face]);
   }
   m.castShadow = true;
   return m;
@@ -48,10 +51,8 @@ export function buildDice(): DiceRefs {
 
   let meshes: THREE.Mesh[] = [];
   const sync = (s: GameState): void => {
-    for (const m of meshes) {
-      group.remove(m);
-      m.geometry.dispose();
-    }
+    // NOTE: geometry/materials are module-shared — never dispose here.
+    for (const m of meshes) group.remove(m);
     meshes = [];
     // Revealed dice sit on their tents showing pips (public info).
     for (const r of s.revealed) {

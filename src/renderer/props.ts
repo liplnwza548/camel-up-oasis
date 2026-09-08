@@ -1,7 +1,7 @@
 // Spectator tiles + coins + start marker chip. All counts/positions from sim.
 import * as THREE from 'three';
 import type { GameState } from '../sim/index.js';
-import { mat } from './materials.js';
+import { coinMat, mat } from './materials.js';
 import { playerAnchor, startMarkerAnchor, tileAnchor } from './layout.js';
 
 // Shared geometries: dyn.clear() on every sync must not leak GPU memory.
@@ -44,7 +44,7 @@ export function buildProps(): PropsRefs {
       const a = playerAnchor(i, s.players.length);
       const n = Math.min(p.money, 24);
       for (let k = 0; k < n; k++) {
-        const coin = new THREE.Mesh(coinGeo(), mat('#f4d03f'));
+        const coin = new THREE.Mesh(coinGeo(), coinMat());
         coin.position.set(a.x, 0.05 + k * 0.055, a.z);
         if (k === n - 1) coin.userData = { kind: 'coins', owner: p.id, money: p.money, entity: true };
         dyn.add(coin);

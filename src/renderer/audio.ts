@@ -2,7 +2,7 @@
 // Autoplay-safe: context resumes on first gesture; every call is guarded and
 // no-ops when audio is unavailable (headless) or muted. Never blocks gameplay.
 export type AudioName =
-  | 'shake' | 'die' | 'hop' | 'land' | 'tileGood' | 'tileBad'
+  | 'shake' | 'die' | 'hop' | 'step' | 'land' | 'tileGood' | 'tileBad'
   | 'card' | 'coin' | 'score' | 'fanfare' | 'error' | 'ui';
 
 const MUTE_KEY = 'cu-muted';
@@ -73,6 +73,7 @@ export class AudioEngine {
         case 'shake': this.noise(t0, 0.28, 900, 0.5); break;
         case 'die': this.noise(t0, 0.09, 2400, 0.7); this.tone(t0, 660, 0.07, 0.25); break;
         case 'hop': this.tone(t0, 420, 0.09, 0.3); this.tone(t0 + 0.07, 560, 0.09, 0.25); break;
+        case 'step': this.noise(t0, 0.04, 1400, 0.22); break;
         case 'land': this.noise(t0, 0.12, 500, 0.6); this.tone(t0, 140, 0.12, 0.4); break;
         case 'tileGood': this.tone(t0, 523, 0.1, 0.3); this.tone(t0 + 0.09, 784, 0.14, 0.3); break;
         case 'tileBad': this.tone(t0, 392, 0.12, 0.3); this.tone(t0 + 0.1, 262, 0.18, 0.3); break;
