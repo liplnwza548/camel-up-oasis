@@ -62,3 +62,13 @@ npm run sim -- --games 10 --seed 42                 # harness skeleton first
 
 Then implement in strict order: `rng → types/config → setup → movement → actions →
 scoring → selectors/serialize → harness → fixtures → fuzz green` before any three.js file.
+
+## 5. Execution record (Gauntlet — replaces the Wayfinder phase numbering above)
+- Wayfinder phases 0–2 mapped to Gauntlet Phases 0–2: sim core + 10k soak green.
+- **PHASE 3 (Gauntlet) — UGLY COMPLETE GAME: ✅ PASS.** Vite 5 + DOM shell over the
+  unchanged sim (`src/ui/session.ts` pipeline controller, `src/ui/app.ts` screens:
+  setup/handoff/turn/gameover, `index.html`, `src/main.ts`). No three.js, no Rapier,
+  no polish. Auto-handoff after every turn (public result visible, private
+  hand/actions gated). E2E: Playwright + system Chrome, 4/4 green (smoke, golden
+  full-game via UI clicks, in-browser invalid-action, DOM privacy).
+  Next: **PHASE 4 — 3D DIGITAL TABLE** (gated, not started).

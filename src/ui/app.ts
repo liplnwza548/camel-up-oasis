@@ -1,0 +1,366 @@
+// Ugly-but-complete DOM shell. Reads sim only; writes only via session.applyIntent.
+// Private info: hands + own overall colors render ONLY after handoff confirm,
+// and NEVER for other players (see publicView in sim).
+import {
+  activePlayer, hashState, legalIntents, publicView, standings,
+} from '../sim/index.js';
+import type {
+  BetCategory, GameEvent, GameState, Intent, RacingColor, Side,
+} from '../sim/index.js';
+import {
+  applyIntent, confirmHandoff, createSession, passDevice, randomSeed, rematch,
+} from './session.js';
+import type { Session } from './session.js';
+import './styles.css';
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!
+  ));
+}
+
+function describeEvent(e: GameEvent): string {
+  switch (e.kind) {
+    case 'GAME_STARTED': return `เริ่มเกม seed=${e.seed} เริ่มที่ ${e.starter}`;
+    case 'TURN_STARTED': return `— ตาของ ${e.playerId} (ขาที่ ${e.leg})`;
+    case 'PYRAMID_TICKET_TAKEN': return `${e.playerId} หยิบตั๋วพีระมิด (เหลือ ${e.remaining})`;
+    case 'DIE_RELEASED':
+      return e.die === 'GREY'
+        ? `ทอยได้เทา ${e.pips} (${e.greyColor}) → ${e.mover}`
+        : `ทอยได้ ${e.die} ${e.pips}`;
+    case 'CAMEL_MOVED': return `${e.mover} ${e.dir === 1 ? '→' : '←'} ${e.from}→${e.to}` +
+      (e.carried.length ? ` (พา ${e.carried.join(',')})` : '');
+    case 'STACK_LANDED': return `ลงช่อง ${e.space}: [${e.stack.join(',')}] (${e.mode})`;
+    case 'TILE_PLACED': return `วาง tile ${e.tile} @${e.pos} (${e.side})`;
+    case 'TILE_MOVED': return `ย้าย tile ${e.tile} ${e.from}→${e.to} (${e.side})`;
+    case 'TILE_TRIGGERED': return `tile ${e.tile} ทำงาน (${e.side} ${e.delta > 0 ? '+1' : '−1'}) เจ้าของ ${e.owner} +1`;
+    case 'LEG_BET_TAKEN': return `${e.playerId} เต็ง ${e.camel} (${e.value})`;
+    case 'OVERALL_PLACED': return `${e.playerId} แทงรวม ${e.category} (ลับ #${e.seq})`;
+    case 'PARTNERSHIP_FORMED': return `จับคู่ ${e.a} + ${e.b}`;
+    case 'LEG_ENDED': return `จบขาที่ ${e.leg} ผู้นำ: ${e.ranking[0]}`;
+    case 'PAYOUT': return `${e.playerId} ${e.delta >= 0 ? '+' : ''}${e.delta} (${e.lines.join('; ') || '—'})`;
+    case 'PARTNER_COPY': return `${e.playerId} ก็อปปี้ ${e.desc} +${e.amount} จาก ${e.from}`;
+    case 'LEG_RESET': return `ขึ้นขาที่ ${e.leg} เริ่มที่ ${e.starter}`;
+    case 'RACE_FINISHED': return `จบการแข่งขัน! ${e.ranking[0]} ชนะ${e.byBackwardCross ? ' (ข้ามเส้นถอยหลัง)' : ''}`;
+    case 'OVERALL_REVEALED': return `เปิดแทงรวม ${e.category}: ${e.cards.map((c) => `${c.playerId}=${c.camel}`).join(', ') || '—'}`;
+    case 'GAME_OVER': return `GAME OVER ชนะ: ${e.winners.join(', ')}`;
+    case 'ACTION_REJECTED': return `ปฏิเสธ ${e.playerId}: ${e.code}`;
+    default: return (e as { kind: string }).kind;
+  }
+}
+
+const CAMEL_TH: Record<string, string> = {
+  RED: 'แดง', YELLOW: 'เหลือง', GREEN: 'เขียว', BLUE: 'ฟ้า', PURPLE: 'ม่วง',
+  BLACK: 'ดำ', WHITE: 'ขาว',
+};
+const camelName = (c: string): string => `${CAMEL_TH[c] ?? c} (${c})`;
+
+interface SetupDraft { count: number; names: string[]; seed: string }
+
+export class App {
+  root: HTMLElement;
+  session: Session | null = null;
+  draft: SetupDraft = { count: 3, names: ['ผู้เล่น 1', 'ผู้เล่น 2', 'ผู้เล่น 3'], seed: String(randomSeed()) };
+  tileSide: Side = 'CHEER';
+  overallCat: BetCategory = 'WINNER';
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.render();
+    // Test/smoke hook (ugly phase): read-only projections + pipeline entry.
+    (window as unknown as { __camel: unknown }).__camel = {
+      phase: () => this.session?.state.phase ?? 'NO_SESSION',
+      screen: () => this.screen(),
+      hash: () => (this.session ? hashState(this.session.state) : 'none'),
+      legalCount: () => {
+        const s = this.session?.state;
+        if (!s || s.phase !== 'PLAYER_TURN') return 0;
+        return legalIntents(s, activePlayer(s).id).length;
+      },
+      tryIntent: (intent: Intent) => {
+        if (!this.session) return { ok: false, code: 'NO_SESSION' };
+        const r = applyIntent(this.session, intent);
+        this.render();
+        return r.ok ? { ok: true } : { ok: false, code: r.code };
+      },
+    };
+  }
+
+  screen(): string {
+    if (!this.session) return 'setup';
+    if (this.session.state.phase === 'GAME_OVER') return 'gameover';
+    if (this.session.handoffFor) return 'handoff';
+    return 'turn';
+  }
+
+  start(count: number, names: string[], seed: number): void {
+    this.session = createSession(count, names, seed);
+    this.tileSide = 'CHEER';
+    this.overallCat = 'WINNER';
+    this.render();
+  }
+
+  submit(intent: Intent): void {
+    if (!this.session || this.session.handoffFor) return;
+    applyIntent(this.session, intent);
+    this.render();
+  }
+
+  render(): void {
+    const sc = this.screen();
+    if (sc === 'setup') this.root.innerHTML = this.viewSetup();
+    else if (sc === 'handoff') this.root.innerHTML = this.viewHandoff();
+    else if (sc === 'turn') this.root.innerHTML = this.viewTurn();
+    else this.root.innerHTML = this.viewGameOver();
+    this.wire();
+  }
+
+  // ---------------- setup ----------------
+  viewSetup(): string {
+    const nameInputs = Array.from({ length: this.draft.count }, (_, i) =>
+      `<label>ชื่อ P${i}: <input data-testid="name-${i}" data-name="${i}" value="${esc(this.draft.names[i] ?? '')}" /></label>`,
+    ).join('');
+    const counts = [3, 4, 5, 6, 7, 8].map((n) =>
+      `<option value="${n}"${n === this.draft.count ? ' selected' : ''}>${n} คน</option>`,
+    ).join('');
+    return `<div id="screen-setup">
+      <h1>Camel Up 2nd Edition (Thai) — ugly playable</h1>
+      <label>ผู้เล่น: <select data-testid="setup-count" id="setup-count">${counts}</select></label>
+      <div>${nameInputs}</div>
+      <label>Seed: <input data-testid="setup-seed" id="setup-seed" value="${esc(this.draft.seed)}" /></label>
+      <p>6+ คน: มี action จับคู่ (partnership) | hot-seat ผลัดกันเล่น + จอส่งเครื่อง</p>
+      <button data-testid="start-game" id="start-game">เริ่มเกม</button>
+    </div>`;
+  }
+
+  // ---------------- handoff ----------------
+  viewHandoff(): string {
+    const s = this.session!;
+    const p = s.state.players.find((x) => x.id === s.handoffFor)!;
+    const result = s.lastEvents.length
+      ? `<h3>ผลล่าสุด (สาธารณะ)</h3><div id="handoff-feed">${
+        s.lastEvents.map((e) => `<div>${esc(describeEvent(e))}</div>`).join('')
+      }</div>`
+      : '';
+    return `<div id="screen-handoff">
+      <h2 data-testid="handoff-name">ส่งเครื่องให้ ${esc(p.name)} (${p.id})</h2>
+      <p>อย่าให้คนอื่นเห็นมือ/แทงลับของคุณ</p>
+      ${result}
+      <button data-testid="handoff-confirm" id="handoff-confirm">ฉันคือ ${esc(p.name)} — เริ่มเทิร์น</button>
+    </div>`;
+  }
+
+  // ---------------- turn ----------------
+  viewTurn(): string {
+    const s = this.session!;
+    const st = s.state;
+    const me = activePlayer(st);
+    const intents = legalIntents(st, me.id);
+    const view = publicView(st, me.id);
+
+    const rows = standings(st).map((r) =>
+      `<tr><td>${camelName(r.camel)}</td><td>${r.pos > 16 ? 'เข้าเส้น!' : r.pos < 1 ? 'หลังจุดเริ่ม' : r.pos}</td><td>${r.height}</td></tr>`,
+    ).join('');
+
+    let board = '';
+    for (let pos = 1; pos <= 16; pos++) {
+      const stack = st.stacks[String(pos)] ?? [];
+      const tileOwner = st.players.find((p) => p.tile.location.kind === 'board' && p.tile.location.position === pos);
+      board += `<div class="space" data-pos="${pos}"><b>${pos}</b> ` +
+        `${stack.map((c) => `<span class="camel" data-camel="${c}">${c}</span>`).join(' ')}` +
+        (tileOwner ? ` <span class="tile" data-tile="${tileOwner.id}">${tileOwner.tile.side === 'CHEER' ? '+1' : '−1'}(${tileOwner.id})</span>` : '') +
+        `</div>`;
+    }
+    const behind = Object.keys(st.stacks).filter((k) => Number(k) < 1)
+      .map((k) => `@${k}:[${st.stacks[k]!.join(',')}]`).join(' ') || '—';
+    const finished = Object.keys(st.stacks).filter((k) => Number(k) > 16)
+      .map((k) => `@${k}:[${st.stacks[k]!.join(',')}]`).join(' ') || '—';
+
+    const dice = st.revealed.map((d) =>
+      d.kind === 'GREY' ? `เทา${d.pips}${d.greyColor === 'WHITE' ? 'ขาว' : 'ดำ'}` : `${d.color}${d.pips}`,
+    ).join(' ') || '—';
+    const piles = (Object.keys(st.legBetPiles) as RacingColor[]).map((c) =>
+      `<span>${c}:[${st.legBetPiles[c].join(',') || 'หมด'}]</span>`,
+    ).join(' ');
+
+    const myOverall = me.overall.map((b) => `${b.category}:${camelName(b.camel)}`).join(', ') || '—';
+    const othersOverall = st.players.filter((p) => p.id !== me.id)
+      .map((p) => `${esc(p.name)}: แทงแล้ว ${p.overall.length} ใบ (ลับ)`).join('<br/>');
+
+    const feed = st.log.slice(-8).map((e) => `<div>${esc(describeEvent(e))}</div>`).join('');
+
+    // action groups (legal only — from sim)
+    const has = (t: Intent['type']): boolean => intents.some((i) => i.type === t);
+    let actions = '';
+    if (has('ROLL')) {
+      actions += `<button data-testid="action-ROLL" data-act="ROLL">🎲 ทอย (ตั๋วเหลือ ${st.pyramidTicketsLeft})</button>`;
+    }
+    const legTargets = [...new Set(intents.filter((i) => i.type === 'TAKE_LEG_BET').map((i) => (i as { camel: RacingColor }).camel))];
+    if (legTargets.length) {
+      actions += `<fieldset><legend>เต็งขา</legend>` + legTargets.map((c) => {
+        const top = st.legBetPiles[c][0];
+        return `<button data-testid="opt-leg-${c}" data-leg="${c}">${camelName(c)} (${top})</button>`;
+      }).join('') + `</fieldset>`;
+    }
+    if (has('PLACE_TILE') || has('MOVE_TILE')) {
+      const isMove = me.tile.location.kind === 'board';
+      const spaces = [...new Set(intents
+        .filter((i) => i.type === 'PLACE_TILE' || i.type === 'MOVE_TILE')
+        .map((i) => (i as { position: number }).position))].sort((a, b) => a - b);
+      actions += `<fieldset><legend>${isMove ? 'ย้าย tile' : 'วาง tile'}</legend>
+        <button data-testid="side-CHEER" data-side="CHEER"${this.tileSide === 'CHEER' ? ' disabled' : ''}>เชียร์ +1</button>
+        <button data-testid="side-BOO" data-side="BOO"${this.tileSide === 'BOO' ? ' disabled' : ''}>โห่ −1</button>
+        <div>${spaces.map((p) => `<button data-testid="opt-tile-${p}" data-tilepos="${p}">@${p}</button>`).join(' ')}</div>
+      </fieldset>`;
+    }
+    if (me.hand.length) {
+      actions += `<fieldset><legend>แทงรวม (ในมือ: ${me.hand.map(camelName).join(', ')})</legend>
+        <button data-testid="cat-WINNER" data-cat="WINNER"${this.overallCat === 'WINNER' ? ' disabled' : ''}>ผู้ชนะ</button>
+        <button data-testid="cat-LOSER" data-cat="LOSER"${this.overallCat === 'LOSER' ? ' disabled' : ''}>ที่โหล่</button>
+        <div>${me.hand.map((c) => `<button data-testid="opt-all-${this.overallCat}-${c}" data-all="${c}">${camelName(c)}</button>`).join(' ')}</div>
+      </fieldset>`;
+    }
+    const parts = intents.filter((i) => i.type === 'ENTER_PARTNERSHIP');
+    if (parts.length) {
+      actions += `<fieldset><legend>จับคู่</legend>` + parts.map((i) => {
+        const t = (i as { targetPlayerId: string }).targetPlayerId;
+        const tp = st.players.find((p) => p.id === t)!;
+        return `<button data-testid="opt-part-${t}" data-part="${t}">จับคู่ ${esc(tp.name)}</button>`;
+      }).join('') + `</fieldset>`;
+    }
+
+    const debug = (import.meta as unknown as { env: { DEV: boolean } }).env.DEV ? `
+      <details id="debug"><summary>debug (dev only)</summary><pre>${esc(JSON.stringify({
+        phase: st.phase, active: me.id, leg: st.leg, ticketsLeft: st.pyramidTicketsLeft,
+        money: Object.fromEntries(st.players.map((p) => [p.id, p.money])),
+        stacks: st.stacks, revealed: st.revealed, logLength: st.log.length,
+        latest: st.log[st.log.length - 1] ?? null,
+      }, null, 1))}</pre>
+      <details><summary>public view (${me.id})</summary><pre>${esc(JSON.stringify(view))}</pre></details></details>` : '';
+
+    return `<div id="screen-turn">
+      <h2 id="banner-active" data-testid="banner-active">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
+      <div>phase: <span id="phase">${st.phase}</span> | seed ${st.seed}</div>
+      ${s.rejected ? `<div id="toast-error" data-testid="toast-error">ปฏิเสธ: ${esc(s.rejected)}</div>` : ''}
+      <div class="cols">
+        <div><h3>อันดับ (rank)</h3><table id="standings"><tr><th>อูฐ</th><th>ช่อง</th><th>ชั้น</th></tr>${rows}</table></div>
+        <div><h3>กระดาน</h3><div id="board">${board}</div>
+          <div>หลังจุดเริ่ม: <span id="tray-behind">${esc(behind)}</span></div>
+          <div>เข้าเส้น: <span id="tray-finished">${esc(finished)}</span></div></div>
+        <div><h3>ลูกเต๋า/ตั๋ว</h3>
+          <div>ออกแล้ว: <span id="revealed-dice">${esc(dice)}</span></div>
+          <div>ตั๋วพีระมิดเหลือ: <span id="tickets-left">${st.pyramidTicketsLeft}</span></div>
+          <div id="leg-piles">กองเต็ง: ${piles}</div></div>
+        <div><h3>ของฉัน</h3>
+          <div>เงิน: <span id="my-money">${me.money}</span> | ตั๋วพีระมิด: <span id="my-tickets">${me.tickets}</span></div>
+          <div>เต็งขา: <span id="my-legbets">${me.legBets.map((b) => `${camelName(b.camel)}(${b.value})`).join(', ') || '—'}</span></div>
+          <div id="hand">มือ: ${me.hand.map(camelName).join(', ') || 'หมด'}</div>
+          <div>แทงรวมของฉัน: <span id="my-overall">${esc(myOverall)}</span></div>
+          <div>คนอื่น: <span id="others-overall">${othersOverall || '—'}</span></div>
+          ${me.partnerId ? `<div>คู่: ${me.partnerId}</div>` : ''}
+        </div>
+      </div>
+      <h3>Actions (ถูกกฎหมายเท่านั้น)</h3><div id="actions">${actions}</div>
+      <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
+      <h3>Feed</h3><div id="feed">${feed}</div>
+      ${debug}
+    </div>`;
+  }
+
+  // ---------------- game over ----------------
+  viewGameOver(): string {
+    const s = this.session!;
+    const st = s.state;
+    const table = [...st.players].sort((a, b) => b.money - a.money)
+      .map((p) => `<tr><td>${esc(p.name)} (${p.id})</td><td>${p.money}</td><td>${st.winners!.includes(p.id) ? '🏆' : ''}</td></tr>`).join('');
+    return `<div id="screen-gameover">
+      <h2>จบเกม! ชนะ: <span id="winners">${st.winners!.map((w) => {
+        const p = st.players.find((x) => x.id === w)!;
+        return esc(p.name);
+      }).join(', ')}</span></h2>
+      <div>อันดับอูฐ: ${st.ranking!.map(camelName).join(' &gt; ')}</div>
+      <table id="final-table"><tr><th>ผู้เล่น</th><th>เงิน</th><th></th></tr>${table}</table>
+      <button data-testid="rematch" id="rematch">รีแมตช์ (ทีมเดิม seed ใหม่)</button>
+      <button data-testid="back-setup" id="back-setup">ตั้งค่าใหม่</button>
+    </div>`;
+  }
+
+  // ---------------- wiring ----------------
+  wire(): void {
+    const q = (sel: string): HTMLElement | null => this.root.querySelector(sel);
+    const qAll = (sel: string): HTMLElement[] =>
+      [...this.root.querySelectorAll(sel)] as HTMLElement[];
+
+    const count = q('#setup-count') as HTMLSelectElement | null;
+    if (count) {
+      count.onchange = () => {
+        this.draft.count = Number(count.value);
+        while (this.draft.names.length < this.draft.count) {
+          this.draft.names.push(`ผู้เล่น ${this.draft.names.length + 1}`);
+        }
+        this.render();
+      };
+    }
+    qAll('[data-name]').forEach((el) => {
+      (el as HTMLInputElement).onchange = () => {
+        this.draft.names[Number((el as HTMLElement).dataset.name)] = (el as HTMLInputElement).value;
+      };
+    });
+    const start = q('#start-game');
+    if (start) {
+      start.onclick = () => {
+        const seedRaw = (q('#setup-seed') as HTMLInputElement | null)?.value ?? '';
+        const seed = /^-?\d+$/.test(seedRaw.trim()) ? Number(seedRaw) : randomSeed();
+        const names = Array.from({ length: this.draft.count },
+          (_, i) => (this.draft.names[i] ?? '').trim() || `ผู้เล่น ${i + 1}`);
+        this.start(this.draft.count, names, seed);
+      };
+    }
+    const hc = q('#handoff-confirm');
+    if (hc && this.session) hc.onclick = () => { confirmHandoff(this.session!); this.render(); };
+    const pd = q('#pass-device');
+    if (pd && this.session) pd.onclick = () => { passDevice(this.session!); this.render(); };
+
+    qAll('[data-act]').forEach((el) => {
+      el.onclick = () => this.submit({ type: (el as HTMLElement).dataset.act as 'ROLL' });
+    });
+    qAll('[data-leg]').forEach((el) => {
+      el.onclick = () => this.submit({ type: 'TAKE_LEG_BET', camel: (el as HTMLElement).dataset.leg as RacingColor });
+    });
+    qAll('[data-side]').forEach((el) => {
+      el.onclick = () => { this.tileSide = (el as HTMLElement).dataset.side as Side; this.render(); };
+    });
+    qAll('[data-tilepos]').forEach((el) => {
+      el.onclick = () => {
+        const pos = Number((el as HTMLElement).dataset.tilepos);
+        const s = this.session!;
+        const me = activePlayer(s.state);
+        this.submit(me.tile.location.kind === 'board'
+          ? { type: 'MOVE_TILE', position: pos, side: this.tileSide }
+          : { type: 'PLACE_TILE', position: pos, side: this.tileSide });
+      };
+    });
+    qAll('[data-cat]').forEach((el) => {
+      el.onclick = () => { this.overallCat = (el as HTMLElement).dataset.cat as BetCategory; this.render(); };
+    });
+    qAll('[data-all]').forEach((el) => {
+      el.onclick = () => this.submit({
+        type: 'PLACE_OVERALL', category: this.overallCat, camel: (el as HTMLElement).dataset.all as RacingColor,
+      });
+    });
+    qAll('[data-part]').forEach((el) => {
+      el.onclick = () => this.submit({
+        type: 'ENTER_PARTNERSHIP', targetPlayerId: (el as HTMLElement).dataset.part!,
+      });
+    });
+    const rm = q('#rematch');
+    if (rm && this.session) {
+      rm.onclick = () => {
+        this.session = rematch(this.session!, randomSeed());
+        this.render();
+      };
+    }
+    const bs = q('#back-setup');
+    if (bs) bs.onclick = () => { this.session = null; this.render(); };
+  }
+}

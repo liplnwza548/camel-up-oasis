@@ -46,3 +46,35 @@
   STOP — do not start Phase 3+3D until authorized; sim needs no changes for it.
 
 ## PHASES 3–11: ⏸ NOT STARTED (gated behind explicit authorization)
+
+## PHASE 3 — UGLY COMPLETE GAME: ✅ PASS
+- Status: fully playable browser game, intentionally ugly. No three.js / Rapier /
+  polish. Sim untouched architecturally (one clarification: rejection audit-log
+  semantics documented in session contract; no rule change).
+- Files changed: `index.html`, `src/main.ts`, `src/vite-env.d.ts`,
+  `src/ui/session.ts` (Intent pipeline + auto-handoff privacy),
+  `src/ui/app.ts` (setup/handoff/turn/gameover screens, legal-only actions,
+  Thai feed, DEV debug panel), `src/ui/styles.css` (readability only),
+  `src/sim/selectors.ts` (publicView: viewer keeps own cards — 1 real bugfix),
+  `tests/session.test.ts` (6), `tests/browser/phase3.spec.ts` (4),
+  `playwright.config.ts`, `package.json` (dev/build/preview/test:e2e),
+  `.gitignore` (test-results), `docs/ROADMAP.md` (§5 record).
+- Commands: `npm i -D vite @playwright/test`; `tsc --noEmit`; `npm run build`;
+  `npm test`; `npx playwright test` (system Chrome via `channel:chrome`;
+  official browser download failed in this env — documented fallback).
+- Test results:
+  - typecheck: clean. build: 26KB JS + CSS, 429ms.
+  - vitest full suite: **53/53 pass** (sim core untouched, zero regressions;
+    soak 10k re-run green inside the suite).
+  - browser smoke: setup→handoff→turn renders, legalCount>0, zero pageerrors ✅
+  - browser golden: 3P seed-777 full game via UI clicks only → game-over with
+    winners ✅ (no state/code edits by hand).
+  - browser invalid: PLACE_TILE@1 rejected with code, pipeline healthy after ✅
+  - browser privacy: handoff hides #hand/#actions; no [data-secret-camel] in DOM;
+    others panel shows counts only ✅
+- Known bugs: none blocking. Notes: (1) Playwright uses system Chrome channel
+  (download failed, env-specific, not a code issue). (2) UI dispatches directly on
+  option click (confirm pattern deferred to Phase 5). (3) Exact-money display is a
+  table-rule simplification (UI-level masking is Phase 5+).
+- Gate: all 7 required checks green (typecheck, build, regression, smoke, golden,
+  invalid, privacy) ✅. Next: **PHASE 4 — 3D DIGITAL TABLE (not started)**.
