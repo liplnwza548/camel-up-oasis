@@ -2,7 +2,7 @@
 // Private info: hands + own overall colors render ONLY after handoff confirm,
 // and NEVER for other players (see publicView in sim).
 import {
-  activePlayer, hashState, legalIntents, publicView, save, standings,
+  activePlayer, hashState, legalIntents, playerView, publicView, save, standings,
 } from '../sim/index.js';
 import type {
   BetCategory, GameEvent, GameState, Intent, RacingColor, Side,
@@ -88,6 +88,7 @@ export class App {
   };
   tileSide: Side = 'CHEER';
   overallCat: BetCategory = 'WINNER';
+  private lastScreen = '';
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private botGen = 0;
   private aiFlashes = 0;
@@ -237,6 +238,20 @@ export class App {
     this.wire();
     this.syncTable();
     this.maybeBotAct();
+    // Keyboard focus follows OWNERSHIP changes only (never on same-screen
+    // updates, so focus is never yanked mid-turn).
+    if (sc !== this.lastScreen) {
+      this.lastScreen = sc;
+      const h = this.screenHost.querySelector(
+        '#screen-setup h1, #screen-handoff h2, #banner-active, #screen-gameover h2',
+      ) as HTMLElement | null;
+      h?.setAttribute('tabindex', '-1');
+      try {
+        h?.focus({ preventScroll: true });
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   /** Project sim state into the 3D table (renderer is a pure adapter). */
@@ -362,12 +377,16 @@ export class App {
   }
 
   // ---------------- turn ----------------
+  // VISIBILITY: this screen renders EXCLUSIVELY from playerView(me) — the
+  // canonical masked projection. Own secrets read identically; others' secrets
+  // do not exist in this object (structural masking, not CSS hiding).
   viewTurn(): string {
     const s = this.session!;
     const st = s.state;
-    const me = activePlayer(st);
-    const intents = legalIntents(st, me.id);
-    const view = publicView(st, me.id);
+    const meId = activePlayer(st).id;
+    const v = playerView(st, meId);
+    const me = v.players.find((p) => p.id === meId)!;
+    const intents = legalIntents(st, meId);
 
     const rows = standings(st).map((r) =>
       `<tr><td>${camelName(r.camel)}</td><td>${r.pos > 16 ? 'เข้าเส้น!' : r.pos < 1 ? 'หลังจุดเริ่ม' : r.pos}</td><td>${r.height}</td></tr>`,
@@ -375,30 +394,33 @@ export class App {
 
     let board = '';
     for (let pos = 1; pos <= 16; pos++) {
-      const stack = st.stacks[String(pos)] ?? [];
-      const tileOwner = st.players.find((p) => p.tile.location.kind === 'board' && p.tile.location.position === pos);
+      const stack = v.stacks[String(pos)] ?? [];
+      const tileOwner = v.players.find((p) => p.tile.location.kind === 'board' && p.tile.location.position === pos);
       board += `<div class="space" data-pos="${pos}"><b>${pos}</b> ` +
         `${stack.map((c) => `<span class="camel" data-camel="${c}">${c}</span>`).join(' ')}` +
         (tileOwner ? ` <span class="tile" data-tile="${tileOwner.id}">${tileOwner.tile.side === 'CHEER' ? '+1' : '−1'}(${tileOwner.id})</span>` : '') +
         `</div>`;
     }
-    const behind = Object.keys(st.stacks).filter((k) => Number(k) < 1)
-      .map((k) => `@${k}:[${st.stacks[k]!.join(',')}]`).join(' ') || '—';
-    const finished = Object.keys(st.stacks).filter((k) => Number(k) > 16)
-      .map((k) => `@${k}:[${st.stacks[k]!.join(',')}]`).join(' ') || '—';
+    const behind = Object.keys(v.stacks).filter((k) => Number(k) < 1)
+      .map((k) => `@${k}:[${v.stacks[k]!.join(',')}]`).join(' ') || '—';
+    const finished = Object.keys(v.stacks).filter((k) => Number(k) > 16)
+      .map((k) => `@${k}:[${v.stacks[k]!.join(',')}]`).join(' ') || '—';
 
-    const dice = st.revealed.map((d) =>
+    const dice = v.revealed.map((d) =>
       d.kind === 'GREY' ? `เทา${d.pips}${d.greyColor === 'WHITE' ? 'ขาว' : 'ดำ'}` : `${d.color}${d.pips}`,
     ).join(' ') || '—';
-    const piles = (Object.keys(st.legBetPiles) as RacingColor[]).map((c) =>
-      `<span>${c}:[${st.legBetPiles[c].join(',') || 'หมด'}]</span>`,
+    const piles = (Object.keys(v.legBetPiles) as RacingColor[]).map((c) =>
+      `<span>${c}:[${v.legBetPiles[c].join(',') || 'หมด'}]</span>`,
     ).join(' ');
 
     const myOverall = me.overall.map((b) => `${b.category}:${camelName(b.camel)}`).join(', ') || '—';
-    const othersOverall = st.players.filter((p) => p.id !== me.id)
-      .map((p) => `${esc(p.name)}: แทงแล้ว ${p.overall.length} ใบ (ลับ)`).join('<br/>');
+    const othersOverall = v.players.filter((p) => p.id !== me.id)
+      .map((p) => {
+        const n = (p as unknown as { overallCount?: number }).overallCount ?? p.overall.length;
+        return `${esc(p.name)}: แทงแล้ว ${n} ใบ (ลับ)`;
+      }).join('<br/>');
 
-    const feed = st.log.slice(-8).map((e) => `<div>${esc(describeEvent(e))}</div>`).join('');
+    const feed = v.log.slice(-8).map((e) => `<div>${esc(describeEvent(e))}</div>`).join('');
 
     // action groups (legal only — from sim)
     const has = (t: Intent['type']): boolean => intents.some((i) => i.type === t);
@@ -409,7 +431,7 @@ export class App {
     const legTargets = [...new Set(intents.filter((i) => i.type === 'TAKE_LEG_BET').map((i) => (i as { camel: RacingColor }).camel))];
     if (legTargets.length) {
       actions += `<fieldset><legend>เต็งขา</legend>` + legTargets.map((c) => {
-        const top = st.legBetPiles[c][0];
+        const top = v.legBetPiles[c][0];
         return `<button data-testid="opt-leg-${c}" data-leg="${c}">${camelName(c)} (${top})</button>`;
       }).join('') + `</fieldset>`;
     }
@@ -437,24 +459,24 @@ export class App {
     if (parts.length) {
       actions += `<fieldset><legend>จับคู่</legend>` + parts.map((i) => {
         const t = (i as { targetPlayerId: string }).targetPlayerId;
-        const tp = st.players.find((p) => p.id === t)!;
+        const tp = v.players.find((p) => p.id === t)!;
         return `<button data-testid="opt-part-${t}" data-part="${t}">จับคู่ ${esc(tp.name)}</button>`;
       }).join('') + `</fieldset>`;
     }
 
     const debug = (import.meta as unknown as { env: { DEV: boolean } }).env.DEV ? `
-      <details id="debug"><summary>debug (dev only)</summary><pre>${esc(JSON.stringify({
+      <details id="debug"><summary>debug (dev only, masked view)</summary><pre>${esc(JSON.stringify({
         phase: st.phase, active: me.id, leg: st.leg, ticketsLeft: st.pyramidTicketsLeft,
-        money: Object.fromEntries(st.players.map((p) => [p.id, p.money])),
-        stacks: st.stacks, revealed: st.revealed, logLength: st.log.length,
+        money: Object.fromEntries(v.players.map((p) => [p.id, p.money])),
+        stacks: v.stacks, revealed: v.revealed, logLength: st.log.length,
         latest: st.log[st.log.length - 1] ?? null,
         aiTrace: this.aiLastTrace,
       }, null, 1))}</pre>
-      <details><summary>public view (${me.id})</summary><pre>${esc(JSON.stringify(view))}</pre></details>
+      <details><summary>player view (${me.id})</summary><pre>${esc(JSON.stringify(v))}</pre></details>
       <details><summary>3D table</summary><pre id="debug-3d">${esc(this.tableDebug())}</pre></details></details>` : '';
 
-    return `<div id="screen-turn">
-      <h2 id="banner-active" data-testid="banner-active">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
+    return `<div id="screen-turn" data-active-player="${me.id}">
+      <h2 id="banner-active" data-testid="banner-active" role="status">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
       <div>phase: <span id="phase">${st.phase}</span> | seed ${st.seed}</div>
       ${s.rejected ? `<div id="toast-error" data-testid="toast-error">ปฏิเสธ: ${esc(s.rejected)}</div>` : ''}
       <div class="cols">
@@ -469,8 +491,8 @@ export class App {
         <div><h3>ของฉัน</h3>
           <div>เงิน: <span id="my-money">${me.money}</span> | ตั๋วพีระมิด: <span id="my-tickets">${me.tickets}</span></div>
           <div>เต็งขา: <span id="my-legbets">${me.legBets.map((b) => `${camelName(b.camel)}(${b.value})`).join(', ') || '—'}</span></div>
-          <div id="hand">มือ: ${me.hand.map(camelName).join(', ') || 'หมด'}</div>
-          <div>แทงรวมของฉัน: <span id="my-overall">${esc(myOverall)}</span></div>
+          <div id="hand" data-owner="${me.id}">มือ: ${me.hand.map(camelName).join(', ') || 'หมด'}</div>
+          <div>แทงรวมของฉัน: <span id="my-overall" data-owner="${me.id}">${esc(myOverall)}</span></div>
           <div>คนอื่น: <span id="others-overall">${othersOverall || '—'}</span></div>
           ${me.partnerId ? `<div>คู่: ${me.partnerId}</div>` : ''}
         </div>
@@ -480,7 +502,7 @@ export class App {
       ${this.viewConfirmBar()}
       <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
       <button data-testid="abandon-game" id="abandon-game">เลิกเกมนี้</button>
-      <h3>Feed</h3><div id="feed">${feed}</div>
+      <h3>Feed</h3><div id="feed" aria-live="polite">${feed}</div>
       ${debug}
     </div>`;
   }

@@ -257,4 +257,33 @@
   coordination; HNN n=80 underpowers the Hard claim (stated as directional);
   bot chain adds ~30ms/turn paint yields (UX, no game effect).
 - Gate: every acceptance bullet passes ✅ (Hard included with evidence).
-- Next: **PHASE 9 — HOT-SEAT (not started)**.
+- Next: **PHASE 9 — HOT-SEAT VISIBILITY BOUNDARY ✅ PASS (see below)**.
+
+## PHASE 9 — HOT-SEAT / PLAYER VISIBILITY BOUNDARY: ✅ PASS
+- Status: visibility is now a provable invariant. Canonical `playerView` in sim
+  (`publicView` kept as the identical AI-contract alias); turn screen renders
+  EXCLUSIVELY from the masked view (own secrets identical, others' structurally
+  absent); handoff explicit with zero-secret DOM; ownership markers + focus +
+  aria throughout; DEV debug masked too.
+- Files: `src/sim/selectors.ts` (`playerView` + contract), `src/sim/index.ts`
+  (export); `src/ui/app.ts` (masked-only turn render, `data-active-player`,
+  `data-owner`, `role=status`, `aria-live`, focus-on-ownership-change);
+  `docs/VISIBILITY_MODEL.md` (new canonical doc + test map);
+  `tests/visibility.test.ts` (7); `tests/browser/phase9.spec.ts` (8).
+- Bugs found (all fixed): (1) test expected hands revealed at GAME_OVER —
+  rules say unplayed cards stay hidden (placed decks reveal); spec+code now say
+  so explicitly. No app bugs: the audit confirmed templates were already clean;
+  Phase 9 makes that STRUCTURAL (masked source object) instead of careful.
+- Commands: `tsc`; `vitest`; `npm run build`; `npx playwright test`.
+- Test results:
+  - typecheck clean; build green.
+  - vitest: **122/122 + 1 gated bench** (115 prior + 7 visibility).
+  - browser: **53/53** (45 prior + 8 privacy: 3P ownership loop, planted-secret
+    full-game observer audit, 4P mixed, AI-trace DOM scan, rematch freshness,
+    abandon clearance, 6P smoke, a11y roles/focus). Zero pageerrors.
+- Known issues/limits: `__camel.save` test hook stays (documented non-player
+  surface; DOM-audited, JS memory out of hot-seat threat model); duplicate
+  setup names share seat kinds (documented edge); keyboard-only full-game path
+  still aspirational (focus management landed, full flow untested).
+- Gate: every acceptance bullet passes ✅.
+- Next: **PHASE 10 — QA / PERFORMANCE (not started)**.

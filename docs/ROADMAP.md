@@ -81,6 +81,8 @@ scoring → selectors/serialize → harness → fixtures → fuzz green` before 
   measured perf; details in IMPLEMENTATION_STATUS.md).
   Next: **PHASE 8 — AI OPPONENTS** ✅ PASS (easy/normal/hard Intent producers,
   520-game benchmark, thinking UX, cancellation; details below).
-  Next: **PHASE 9 — HOT-SEAT** (gated, not started: pass-and-play is functional
-  today via handoff screens — Phase 9 hardens private-visibility boundaries,
-  per-player views, and current-player ownership UX).
+  Next: **PHASE 9 — HOT-SEAT VISIBILITY BOUNDARY** ✅ PASS (canonical
+  playerView, ownership-gated rendering, handoff explicitness, full-game
+  MutationObserver privacy audits; details below).
+  Next: **PHASE 10 — QA / PERFORMANCE** (gated, not started: browser smoke
+  hardening, visual QA, memory checks, FPS monitoring, degraded graphics mode).
