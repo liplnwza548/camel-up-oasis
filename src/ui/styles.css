@@ -1,6 +1,10 @@
 /* UGLY PHASE: readability only, no polish. */
 body { font-family: system-ui, sans-serif; margin: 12px; background: #eee; color: #111; }
-#app { max-width: 1100px; }
+#app { max-width: 1180px; }
+#gl-host { position: relative; width: 100%; height: 52vh; min-height: 360px; background: #222; border: 2px solid #555; }
+#gl-canvas { cursor: default; }
+#perf { position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,0.65); color: #0f0; font: 12px monospace; padding: 2px 6px; }
+#gl-fallback { color: #fff; padding: 20px; }
 .cols { display: flex; gap: 16px; flex-wrap: wrap; }
 .space { border: 1px solid #999; background: #fff; margin: 2px 0; padding: 2px 6px; }
 .camel { background: #ddd; padding: 0 4px; margin-right: 2px; }

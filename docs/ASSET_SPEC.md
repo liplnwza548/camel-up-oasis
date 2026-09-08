@@ -59,3 +59,28 @@ gain + mute persisted. Final SFX: 44.1kHz OGG, <100KB each, same trigger names.
       fallback if finals absent) with zero code edits.
 - [ ] Degraded mode holds ≥30fps on baseline laptop during 5-stack move + dice.
 - [ ] License audit: no proprietary bytes (hash scan) + font OFL proof in repo.
+
+## 6. Phase 4 as-built record (measured, not projected)
+
+Renderer modules (`src/renderer/`): `layout.ts` (pure track math, no WebGL),
+`project.ts` (sim→world projection + adapter), `board.ts` (table, dunes, 16 slabs,
+finish arch w/ original checkered banner, start flag, trays), `camels.ts` (7 stable
+box-built meeples + identity stripes; crazy blankets), `dice.ts` (tents + revealed
+pip canvas faces + neutral reserve stack), `pyramid.ts` (stepped cone + mouth),
+`tickets.ts` (leg piles, pyramid stack, secret overall decks as count-only slabs),
+`props.ts` (spectator tiles, coin stacks, start chip), `materials.ts` (shared cached
+materials + canvas textures), `loaders.ts` (GLB drop-in stub w/ procedural fallback),
+`camera.ts` (`TableOrbit`: damped orbit, distance 6–30, polar clamp, reset),
+`scene.ts` (hemi + 1 dir light, 1024 shadows, fog), `table.ts` (`TableApp`: sync,
+resize, hover/select highlight-by-scale, perf overlay, `verifySync` audit).
+GLB pipeline: `tryLoadGLB` present; no GLB files yet (all procedural).
+
+Measured baseline (headless Chromium/SwiftShader, 3P start, 1280×720):
+**67 fps · 282 draw calls · 5.3k tris · 137 geometries · 4 textures.**
+Notes: calls include the shadow-map pass (~2× scene meshes: 7 camels × ~10 parts
+dominate); tris are negligible vs the 300k budget. Call count exceeds the §2
+<150 sketch — accepted for Phase 4 (mesh-count, not tri-bound; real GPUs idle here).
+Reduction levers recorded for Phase 10: merge static board geo, share camel
+geometries, instance coins/cards. No post-processing. DPR capped at 2.
+Bundle note: three.js pushes the production chunk over 500 kB (Vite warning);
+code-split later if it matters (Phase 10).

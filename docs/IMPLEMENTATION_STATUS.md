@@ -78,3 +78,41 @@
   table-rule simplification (UI-level masking is Phase 5+).
 - Gate: all 7 required checks green (typecheck, build, regression, smoke, golden,
   invalid, privacy) ✅. Next: **PHASE 4 — 3D DIGITAL TABLE (not started)**.
+
+## PHASE 4 — 3D DIGITAL TABLE: ✅ PASS
+- Status: Three.js tabletop renders the trusted sim as a pure adapter. Sim rules
+  untouched (no gameplay code in any renderer module — grep-verifiable: renderer
+  imports sim types/selectors for READS only, plus stacks for projection).
+- Files: `src/renderer/{layout,project,board,camels,dice,pyramid,tickets,props,
+  materials,loaders,camera,scene,table}.ts`; `src/ui/app.ts` (persistent gl-host,
+  lazy TableApp, WebGL-fallback to DOM, 3D debug block, `__table` hook);
+  `src/ui/styles.css` (canvas pane + perf readout); `tests/renderer-layout.test.ts`
+  (8); `tests/browser/phase4.spec.ts` (4); `docs/ASSET_SPEC.md` (§6 as-built).
+- Scene (all original procedural): desert table, 16-space loop, 7 box-meeple camels
+  (stable IDs, stack order = sim order, crazy face opposite), stepped pyramid,
+  6 tents + pip faces (public only) + neutral reserve, leg piles, pyramid stack,
+  count-only secret overall decks, spectator tiles (green/red), coin stacks,
+  start chip, finish arch, dunes. Camera: damped orbit, 6–30 distance, polar clamp.
+- Boundary: `projectCamels(state)` → `applyProjection(views)`; `TableApp.sync()`
+  is the only sync entry; clicks select/highlight display-only (no intents from 3D).
+  `verifySync()` audits live mesh transforms vs fresh projection (browser-proven).
+- Commands: `npm i three @types/three`; `tsc`; `npm test`; `npm run build`;
+  `npx playwright test` (system Chrome; vite preview).
+- Test results:
+  - typecheck clean; build green (three chunk >500kB warning noted, deferred).
+  - vitest: **61/61** (53 prior + 8 layout/adapter; soak re-run green, no sim change).
+  - browser boot: canvas + 7 camels + 16 spaces + stats>0, zero pageerrors ✅
+  - browser sync: verifySync ok at boot AND after 3 ROLL intents; worlds moved ✅
+  - browser resize: 1600×900→900×700 canvas follows, scene survives, sync holds ✅
+  - browser selection: center-click selects an object, display-only ✅
+  - Phase 3 browser suite re-run: 4/4 (HUD unbroken by 3D) ✅
+- Performance baseline (headless SwiftShader): 67 fps · 282 calls (shadow pass
+  incl.) · 5.3k tris · 137 geo · 4 tex. Real GPUs will idle; reductions listed in
+  ASSET_SPEC §6 for Phase 10 if ever needed.
+- Known issues/limits: placeholders are abstract blocks (by design); coin/tray
+  rings overlap visually at some angles (cosmetic); no cinematic cameras or 3D
+  intents yet (Phase 5+); `__table`/`__camel.save` test hooks stay (documented).
+- Gate: every acceptance bullet passes ✅ (scene, 16 spaces, 7 camels, pyramid+dice,
+  HUD functional, sim-authoritative positions+stacks, bounded orbit/zoom, resize,
+  green toolchain, smoke, no regression, no authoritative meshes).
+- Next: **PHASE 5 — INTERACTION (not started)**.

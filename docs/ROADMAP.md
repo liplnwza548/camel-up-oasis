@@ -71,4 +71,6 @@ scoring → selectors/serialize → harness → fixtures → fuzz green` before 
   no polish. Auto-handoff after every turn (public result visible, private
   hand/actions gated). E2E: Playwright + system Chrome, 4/4 green (smoke, golden
   full-game via UI clicks, in-browser invalid-action, DOM privacy).
-  Next: **PHASE 4 — 3D DIGITAL TABLE** (gated, not started).
+  Next: **PHASE 4 — 3D DIGITAL TABLE** ✅ PASS (see IMPLEMENTATION_STATUS.md).
+  Next: **PHASE 5 — INTERACTION** (gated, not started: 3D picking → intents,
+  hover/selection already display-ready, camera presets per action).

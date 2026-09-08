@@ -2,7 +2,7 @@
 // Private info: hands + own overall colors render ONLY after handoff confirm,
 // and NEVER for other players (see publicView in sim).
 import {
-  activePlayer, hashState, legalIntents, publicView, standings,
+  activePlayer, hashState, legalIntents, publicView, save, standings,
 } from '../sim/index.js';
 import type {
   BetCategory, GameEvent, GameState, Intent, RacingColor, Side,
@@ -11,6 +11,7 @@ import {
   applyIntent, confirmHandoff, createSession, passDevice, randomSeed, rematch,
 } from './session.js';
 import type { Session } from './session.js';
+import { TableApp } from '../renderer/table.js';
 import './styles.css';
 
 function esc(s: string): string {
@@ -59,6 +60,10 @@ interface SetupDraft { count: number; names: string[]; seed: string }
 
 export class App {
   root: HTMLElement;
+  screenHost: HTMLElement;
+  glHost: HTMLElement;
+  table: TableApp | null = null;
+  glFailed: string | null = null;
   session: Session | null = null;
   draft: SetupDraft = { count: 3, names: ['ผู้เล่น 1', 'ผู้เล่น 2', 'ผู้เล่น 3'], seed: String(randomSeed()) };
   tileSide: Side = 'CHEER';
@@ -66,12 +71,21 @@ export class App {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    // Persistent 3D host lives OUTSIDE the re-rendered screen area so the
+    // WebGL context survives every DOM update (no context churn per click).
+    this.glHost = document.createElement('div');
+    this.glHost.id = 'gl-host';
+    this.screenHost = document.createElement('div');
+    this.screenHost.id = 'screen-host';
+    root.append(this.glHost, this.screenHost);
     this.render();
-    // Test/smoke hook (ugly phase): read-only projections + pipeline entry.
-    (window as unknown as { __camel: unknown }).__camel = {
+    // Test/smoke hooks: read-only projections + pipeline entry. __table exposes
+    // renderer-side reports for the sync tests (mapping verified, never rules).
+    const hooks = {
       phase: () => this.session?.state.phase ?? 'NO_SESSION',
       screen: () => this.screen(),
       hash: () => (this.session ? hashState(this.session.state) : 'none'),
+      save: () => (this.session ? save(this.session.state) : 'none'),
       legalCount: () => {
         const s = this.session?.state;
         if (!s || s.phase !== 'PLAYER_TURN') return 0;
@@ -84,8 +98,30 @@ export class App {
         return r.ok ? { ok: true } : { ok: false, code: r.code };
       },
     };
+    (window as unknown as { __camel: unknown }).__camel = hooks;
+    (window as unknown as { __table: unknown }).__table = {
+      ready: () => this.table !== null,
+      failed: () => this.glFailed,
+      counts: () => this.table?.counts() ?? null,
+      stats: () => this.table?.stats() ?? null,
+      camelReport: () => this.table?.camelReport() ?? null,
+      verifySync: () => this.table?.verifySync() ?? null,
+      selected: () => this.table?.selectedInfo() ?? null,
+      camera: () => this.table?.cameraState() ?? null,
+    };
   }
 
+  /** 3D debug snapshot: selection, camera, camel logic->world mapping, stats. */
+  tableDebug(): string {
+    if (this.glFailed) return `3D failed: ${this.glFailed}`;
+    if (!this.table) return '3D not initialized';
+    return JSON.stringify({
+      selected: this.table.selectedInfo(),
+      camera: this.table.cameraState(),
+      camels: this.table.camelReport(),
+      stats: this.table.stats(),
+    }, null, 1);
+  }
   screen(): string {
     if (!this.session) return 'setup';
     if (this.session.state.phase === 'GAME_OVER') return 'gameover';
@@ -108,11 +144,37 @@ export class App {
 
   render(): void {
     const sc = this.screen();
-    if (sc === 'setup') this.root.innerHTML = this.viewSetup();
-    else if (sc === 'handoff') this.root.innerHTML = this.viewHandoff();
-    else if (sc === 'turn') this.root.innerHTML = this.viewTurn();
-    else this.root.innerHTML = this.viewGameOver();
+    if (sc === 'setup') this.screenHost.innerHTML = this.viewSetup();
+    else if (sc === 'handoff') this.screenHost.innerHTML = this.viewHandoff();
+    else if (sc === 'turn') this.screenHost.innerHTML = this.viewTurn();
+    else this.screenHost.innerHTML = this.viewGameOver();
     this.wire();
+    this.syncTable();
+  }
+
+  /** Project sim state into the 3D table (renderer is a pure adapter). */
+  private syncTable(): void {
+    const sc = this.screen();
+    const show = this.session !== null && sc !== 'setup';
+    this.glHost.style.display = show ? 'block' : 'none';
+    if (!show || !this.session) return;
+    if (!this.table && !this.glFailed) {
+      try {
+        this.table = new TableApp(this.glHost);
+      } catch (e) {
+        // WebGL unavailable: DOM game remains fully playable (fallback).
+        this.glFailed = String(e);
+        const note = document.createElement('div');
+        note.id = 'gl-fallback';
+        note.textContent = '3D unavailable in this browser — DOM board active.';
+        this.glHost.appendChild(note);
+      }
+    }
+    try {
+      this.table?.sync(this.session.state);
+    } catch (e) {
+      this.glFailed = String(e);
+    }
   }
 
   // ---------------- setup ----------------
@@ -236,7 +298,8 @@ export class App {
         stacks: st.stacks, revealed: st.revealed, logLength: st.log.length,
         latest: st.log[st.log.length - 1] ?? null,
       }, null, 1))}</pre>
-      <details><summary>public view (${me.id})</summary><pre>${esc(JSON.stringify(view))}</pre></details></details>` : '';
+      <details><summary>public view (${me.id})</summary><pre>${esc(JSON.stringify(view))}</pre></details>
+      <details><summary>3D table</summary><pre id="debug-3d">${esc(this.tableDebug())}</pre></details></details>` : '';
 
     return `<div id="screen-turn">
       <h2 id="banner-active" data-testid="banner-active">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
