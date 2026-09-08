@@ -107,10 +107,14 @@ test('resize: canvas follows container, scene survives', async ({ page }) => {
 
 test('selection: clicking the table selects an object (display-only)', async ({ page }) => {
   await start3P(page);
-  const box = await page.locator('#gl-canvas').boundingBox();
-  expect(box).not.toBeNull();
-  // click near center (pyramid area) — must select SOMETHING selectable
-  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  // click a track space (informational select in Phase 5; pyramid would ROLL)
+  const pt = await page.evaluate(
+    () => (window as unknown as {
+      __interact: { screenOf: (k: string, id?: string) => { x: number; y: number } | null };
+    }).__interact.screenOf('space', '10'),
+  );
+  expect(pt).not.toBeNull();
+  await page.mouse.click(pt!.x, pt!.y);
   await page.waitForTimeout(300);
   const sel = await page.evaluate(() => (window as unknown as { __table: TableHook }).__table.selected());
   expect(sel).not.toBeNull();

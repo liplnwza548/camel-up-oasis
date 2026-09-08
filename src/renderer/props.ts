@@ -36,7 +36,7 @@ export function buildProps(): PropsRefs {
       );
       m.position.set(a.x, a.y, a.z);
       m.castShadow = true;
-      m.userData = { kind: 'tile', owner: p.id, side: p.tile.side, entity: true };
+      m.userData = { kind: 'tile', owner: p.id, side: p.tile.side, pos: p.tile.location.position, entity: true };
       dyn.add(m);
     }
     // coin stacks per player placard (height ~ money, capped for sanity)

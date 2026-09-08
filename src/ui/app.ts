@@ -12,6 +12,7 @@ import {
 } from './session.js';
 import type { Session } from './session.js';
 import { TableApp } from '../renderer/table.js';
+import type { CameraCue } from '../renderer/interact.js';
 import './styles.css';
 
 function esc(s: string): string {
@@ -64,6 +65,7 @@ export class App {
   glHost: HTMLElement;
   table: TableApp | null = null;
   glFailed: string | null = null;
+  lastCue: CameraCue | null = null;
   session: Session | null = null;
   draft: SetupDraft = { count: 3, names: ['ผู้เล่น 1', 'ผู้เล่น 2', 'ผู้เล่น 3'], seed: String(randomSeed()) };
   tileSide: Side = 'CHEER';
@@ -109,6 +111,28 @@ export class App {
       selected: () => this.table?.selectedInfo() ?? null,
       camera: () => this.table?.cameraState() ?? null,
     };
+    (window as unknown as { __interact: unknown }).__interact = {
+      armed: () => this.table?.interaction?.armed ?? null,
+      preview: () => this.table?.interaction?.preview ?? null,
+      rings: () => this.table?.interaction?.legalRingPositions() ?? [],
+      markers: () => this.table?.interaction?.markers() ?? null,
+      side: () => this.table?.interaction?.side ?? null,
+      category: () => this.table?.interaction?.category ?? null,
+      selectedLabel: () => this.table?.interaction?.selectedLabel() ?? null,
+      perf: () => this.table?.interaction?.perf() ?? null,
+      lastPick: () => this.table?.interaction?.lastPick ?? null,
+      cue: () => this.lastCue,
+      hint: () => document.getElementById('hint')?.textContent ?? '',
+      armTile: () => this.table?.interaction?.armTile(),
+      armOverall: (category: BetCategory) => this.table?.interaction?.armOverall(category),
+      setSide: (side: Side) => this.table?.interaction?.setSide(side),
+      setCategory: (category: BetCategory) => this.table?.interaction?.setCategory(category),
+      confirm: () => this.table?.interaction?.confirm(),
+      cancel: () => this.table?.interaction?.cancel(),
+      screenOf: (kind: string, id?: string) => this.table?.interaction?.screenOfKind(
+        kind as 'pyramid' | 'space' | 'legpile' | 'overall' | 'camel' | 'placard', id ?? '',
+      ) ?? null,
+    };
   }
 
   /** 3D debug snapshot: selection, camera, camel logic->world mapping, stats. */
@@ -120,6 +144,10 @@ export class App {
       camera: this.table.cameraState(),
       camels: this.table.camelReport(),
       stats: this.table.stats(),
+      armed: this.table.interaction?.armed ?? null,
+      preview: this.table.interaction?.preview ?? null,
+      markers: this.table.interaction?.markers() ?? null,
+      cue: this.lastCue,
     }, null, 1);
   }
   screen(): string {
@@ -161,6 +189,37 @@ export class App {
     if (!this.table && !this.glFailed) {
       try {
         this.table = new TableApp(this.glHost);
+        this.table.attachInteraction({
+          getIntents: () => {
+            const st = this.session?.state;
+            if (!st || st.phase !== 'PLAYER_TURN' || this.session?.handoffFor) return [];
+            return legalIntents(st, activePlayer(st).id);
+          },
+          getActiveId: () => {
+            const st = this.session?.state;
+            if (!st || st.phase !== 'PLAYER_TURN' || this.session?.handoffFor) return null;
+            return activePlayer(st).id;
+          },
+          canInteract: () => {
+            const st = this.session?.state;
+            return !!st && st.phase === 'PLAYER_TURN' && !this.session?.handoffFor;
+          },
+          ownTileOnBoard: () => {
+            const st = this.session?.state;
+            if (!st) return false;
+            return activePlayer(st).tile.location.kind === 'board';
+          },
+          dispatch: (intent) => {
+            if (!this.session) return { ok: false, code: 'NO_SESSION' };
+            const r = applyIntent(this.session, intent);
+            this.table?.interaction?.revalidate();
+            this.render();
+            return r.ok ? { ok: true } : { ok: false, code: r.code };
+          },
+          onHint: () => undefined, // hint line is painted by TableApp directly
+          onCue: (cue) => { this.lastCue = cue; },
+          onChange: () => this.render(),
+        });
       } catch (e) {
         // WebGL unavailable: DOM game remains fully playable (fallback).
         this.glFailed = String(e);
@@ -172,6 +231,11 @@ export class App {
     }
     try {
       this.table?.sync(this.session.state);
+      const st = this.session.state;
+      const key = st.phase === 'PLAYER_TURN'
+        ? `${st.phase}:${st.players[st.activeIdx]!.id}:leg${st.leg}`
+        : st.phase;
+      this.table?.interactionTurn(key);
     } catch (e) {
       this.glFailed = String(e);
     }
@@ -270,6 +334,7 @@ export class App {
         .filter((i) => i.type === 'PLACE_TILE' || i.type === 'MOVE_TILE')
         .map((i) => (i as { position: number }).position))].sort((a, b) => a - b);
       actions += `<fieldset><legend>${isMove ? 'ย้าย tile' : 'วาง tile'}</legend>
+        <button data-testid="arm-tile" data-arm="tile">🎯 เลือกช่องใน 3D</button>
         <button data-testid="side-CHEER" data-side="CHEER"${this.tileSide === 'CHEER' ? ' disabled' : ''}>เชียร์ +1</button>
         <button data-testid="side-BOO" data-side="BOO"${this.tileSide === 'BOO' ? ' disabled' : ''}>โห่ −1</button>
         <div>${spaces.map((p) => `<button data-testid="opt-tile-${p}" data-tilepos="${p}">@${p}</button>`).join(' ')}</div>
@@ -277,6 +342,7 @@ export class App {
     }
     if (me.hand.length) {
       actions += `<fieldset><legend>แทงรวม (ในมือ: ${me.hand.map(camelName).join(', ')})</legend>
+        <button data-testid="arm-overall" data-arm="overall">🎯 เลือกอูฐใน 3D</button>
         <button data-testid="cat-WINNER" data-cat="WINNER"${this.overallCat === 'WINNER' ? ' disabled' : ''}>ผู้ชนะ</button>
         <button data-testid="cat-LOSER" data-cat="LOSER"${this.overallCat === 'LOSER' ? ' disabled' : ''}>ที่โหล่</button>
         <div>${me.hand.map((c) => `<button data-testid="opt-all-${this.overallCat}-${c}" data-all="${c}">${camelName(c)}</button>`).join(' ')}</div>
@@ -324,9 +390,40 @@ export class App {
         </div>
       </div>
       <h3>Actions (ถูกกฎหมายเท่านั้น)</h3><div id="actions">${actions}</div>
+      ${this.viewConfirmBar()}
       <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
       <h3>Feed</h3><div id="feed">${feed}</div>
       ${debug}
+    </div>`;
+  }
+
+  /** 3D confirm bar: SELECT -> PREVIEW -> CONFIRM -> DISPATCH (Phase 5). */
+  viewConfirmBar(): string {
+    const ctl = this.table?.interaction;
+    const pv = ctl?.preview;
+    if (!pv) {
+      if (ctl?.armed) {
+        return `<div id="confirm-bar" data-testid="confirm-bar" data-state="armed">
+          <span>${ctl.armed.name === 'tile' ? 'เลือกช่องปลายทางใน 3D (วงแหวนทอง) หรือคลิกที่ว่างเพื่อยกเลิก' : 'เลือกอูฐบนกระดาน 3D หรือคลิกที่ว่างเพื่อยกเลิก'}</span>
+          <button data-testid="cf-cancel" id="cf-cancel">ยกเลิก</button>
+        </div>`;
+      }
+      return '';
+    }
+    let detail = '';
+    if (pv.flow.name === 'tile' && pv.pos != null) {
+      detail = `tile → ช่อง ${pv.pos} ฝั่ง
+        <button data-testid="cf-side-CHEER" data-cfside="CHEER"${ctl.side === 'CHEER' ? ' disabled' : ''}>เชียร์ +1</button>
+        <button data-testid="cf-side-BOO" data-cfside="BOO"${ctl.side === 'BOO' ? ' disabled' : ''}>โห่ −1</button>`;
+    } else if (pv.flow.name === 'overall' && pv.camel) {
+      detail = `แทงรวม ${camelName(pv.camel)}
+        <button data-testid="cf-cat-WINNER" data-cfcat="WINNER"${ctl.category === 'WINNER' ? ' disabled' : ''}>ผู้ชนะ</button>
+        <button data-testid="cf-cat-LOSER" data-cfcat="LOSER"${ctl.category === 'LOSER' ? ' disabled' : ''}>ที่โหล่</button>`;
+    }
+    return `<div id="confirm-bar" data-testid="confirm-bar" data-state="preview">
+      <span id="confirm-text" data-testid="confirm-text">${detail}</span>
+      <button data-testid="cf-ok" id="cf-ok">ยืนยัน</button>
+      <button data-testid="cf-cancel" id="cf-cancel">ยกเลิก</button>
     </div>`;
   }
 
@@ -406,6 +503,27 @@ export class App {
     qAll('[data-cat]').forEach((el) => {
       el.onclick = () => { this.overallCat = (el as HTMLElement).dataset.cat as BetCategory; this.render(); };
     });
+    qAll('[data-arm]').forEach((el) => {
+      el.onclick = () => {
+        const kind = (el as HTMLElement).dataset.arm;
+        if (kind === 'tile') this.table?.interaction?.armTile();
+        else this.table?.interaction?.armOverall(this.overallCat);
+      };
+    });
+    qAll('[data-cfside]').forEach((el) => {
+      el.onclick = () => {
+        this.table?.interaction?.setSide((el as HTMLElement).dataset.cfside as Side);
+      };
+    });
+    qAll('[data-cfcat]').forEach((el) => {
+      el.onclick = () => {
+        this.table?.interaction?.setCategory((el as HTMLElement).dataset.cfcat as BetCategory);
+      };
+    });
+    const cfOk = q('#cf-ok');
+    if (cfOk) cfOk.onclick = () => this.table?.interaction?.confirm();
+    const cfCancel = q('#cf-cancel');
+    if (cfCancel) cfCancel.onclick = () => this.table?.interaction?.cancel();
     qAll('[data-all]').forEach((el) => {
       el.onclick = () => this.submit({
         type: 'PLACE_OVERALL', category: this.overallCat, camel: (el as HTMLElement).dataset.all as RacingColor,

@@ -1,6 +1,7 @@
 // TableApp: owns the Three.js tabletop, projects sim state into it.
 // BOUNDARY: sim -> projection -> meshes. No mesh is ever read for gameplay.
-// Input: pointer hover/select only (highlight + debug); intents stay in DOM HUD.
+// Input: InteractionController (Phase 5) translates picks -> intents; the ONLY
+// way out is deps.dispatch(intent) -> simulation.
 import * as THREE from 'three';
 import type { CamelColor, GameState } from '../sim/index.js';
 import { projectCamels, applyProjection } from './project.js';
@@ -12,6 +13,8 @@ import { buildTickets } from './tickets.js';
 import { buildProps } from './props.js';
 import { TableOrbit } from './camera.js';
 import { buildScene } from './scene.js';
+import { InteractionController } from './interact.js';
+import type { InteractDeps } from './interact.js';
 import type { CamelProjection } from './project.js';
 
 export interface SelectedInfo {
@@ -30,15 +33,15 @@ export interface RenderStats {
 
 export class TableApp {
   private renderer: THREE.WebGLRenderer;
+  private canvas: HTMLCanvasElement;
   private scene: THREE.Scene;
   private orbit: TableOrbit;
   private camels: Map<CamelColor, THREE.Group>;
   private dice: ReturnType<typeof buildDice>;
   private tickets: ReturnType<typeof buildTickets>;
   private props: ReturnType<typeof buildProps>;
-  private raycaster = new THREE.Raycaster();
-  private pointer = new THREE.Vector2();
-  private selected: THREE.Object3D | null = null;
+  interaction: InteractionController | null = null;
+  private hintEl: HTMLDivElement;
   private lastProjection: CamelProjection[] = [];
   private lastState: GameState | null = null;
   private frames = 0;
@@ -58,6 +61,7 @@ export class TableApp {
 
     const { renderer, scene } = buildScene(canvas);
     this.renderer = renderer;
+    this.canvas = canvas;
     this.scene = scene;
     this.orbit = new TableOrbit(canvas);
 
@@ -77,9 +81,11 @@ export class TableApp {
     this.statsEl = document.createElement('div');
     this.statsEl.id = 'perf';
     container.appendChild(this.statsEl);
-
-    canvas.addEventListener('pointermove', (e) => this.onHover(e));
-    canvas.addEventListener('click', (e) => this.onSelect(e));
+    // contextual hint line (driven by InteractionController, Phase 5)
+    this.hintEl = document.createElement('div');
+    this.hintEl.id = 'hint';
+    this.hintEl.style.display = 'none';
+    container.appendChild(this.hintEl);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
@@ -88,6 +94,7 @@ export class TableApp {
       if (this.disposed) return;
       requestAnimationFrame(loop);
       this.orbit.update();
+      this.interaction?.frame();
       this.renderer.render(this.scene, this.orbit.camera);
       this.frames += 1;
       const now = performance.now();
@@ -101,6 +108,34 @@ export class TableApp {
     loop();
   }
 
+  /**
+   * Attach the Phase-5 interaction layer. Called once by the app shell, which
+   * supplies sim-bound callbacks (intents in, dispatch out). Replaces the
+   * Phase-4 display-only hover/select.
+   */
+  attachInteraction(deps: Omit<InteractDeps, 'canvas' | 'camera' | 'scene'>): InteractionController {
+    this.interaction = new InteractionController({
+      ...deps,
+      canvas: this.canvas,
+      camera: this.orbit.camera,
+      scene: this.scene,
+      onHint: (text) => {
+        if (text) {
+          this.hintEl.textContent = text;
+          this.hintEl.style.display = 'block';
+        } else {
+          this.hintEl.style.display = 'none';
+        }
+        deps.onHint(text);
+      },
+    });
+    return this.interaction;
+  }
+
+  /** Keep interaction state fresh: stale previews die on turn change. */
+  interactionTurn(key: string): void {
+    this.interaction?.setTurnKey(key);
+  }
   /** Project authoritative state into every visual. The ONLY sync entry. */
   sync(s: GameState): void {
     const proj = projectCamels(s);
@@ -185,60 +220,11 @@ export class TableApp {
   }
 
   selectedInfo(): SelectedInfo | null {
-    if (!this.selected) return null;
-    const u = this.selected.userData;
-    const p = new THREE.Vector3();
-    this.selected.getWorldPosition(p);
-    return {
-      kind: String(u.kind ?? u.rootKind ?? 'unknown'),
-      id: (u.camel ?? u.owner ?? u.die ?? u.holder ?? null) as string | null,
-      world: [p.x, p.y, p.z],
-    };
+    return this.interaction?.describeSelection() ?? null;
   }
 
   cameraState(): { name: string; pos: [number, number, number]; target: [number, number, number] } {
     return this.orbit.getState();
-  }
-
-  private pick(e: PointerEvent): THREE.Object3D | null {
-    const rect = (e.target as HTMLCanvasElement).getBoundingClientRect();
-    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(this.pointer, this.orbit.camera);
-    const hits = this.raycaster.intersectObjects(this.scene.children, true);
-    for (const h of hits) {
-      // Walk up to the entity root (flagged at build time) for stable selection.
-      let o: THREE.Object3D | null = h.object;
-      while (o && !o.userData.entity) o = o.parent;
-      if (o) return o;
-    }
-    return null;
-  }
-
-  // Highlight via group scale: materials are SHARED across meshes, so emissive
-  // tinting would leak onto unrelated objects. Scale is per-object and safe.
-  private setHighlight(o: THREE.Object3D | null, on: boolean): void {
-    o?.scale.setScalar(on ? 1.12 : 1);
-  }
-
-  private hovered: THREE.Object3D | null = null;
-
-  private onHover(e: PointerEvent): void {
-    const hit = this.pick(e);
-    if (hit !== this.hovered) {
-      if (this.hovered && this.hovered !== this.selected) this.setHighlight(this.hovered, false);
-      this.hovered = hit;
-      if (hit && hit !== this.selected) this.setHighlight(hit, true);
-      (e.target as HTMLCanvasElement).style.cursor = hit ? 'pointer' : 'default';
-    }
-  }
-
-  private onSelect(e: PointerEvent): void {
-    const hit = this.pick(e);
-    if (this.selected) this.setHighlight(this.selected, false);
-    this.selected = hit;
-    if (hit) this.setHighlight(hit, true);
-    // NOTE: selection is display-only. No intents originate here in Phase 4.
   }
 
   dispose(): void {

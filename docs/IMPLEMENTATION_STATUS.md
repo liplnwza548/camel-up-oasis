@@ -115,4 +115,38 @@
 - Gate: every acceptance bullet passes ✅ (scene, 16 spaces, 7 camels, pyramid+dice,
   HUD functional, sim-authoritative positions+stacks, bounded orbit/zoom, resize,
   green toolchain, smoke, no regression, no authoritative meshes).
-- Next: **PHASE 5 — INTERACTION (not started)**.
+- Next: **PHASE 5 — INTERACTION ✅ PASS (see below)**.
+
+## PHASE 5 — 3D INTERACTION: ✅ PASS
+- Status: the tabletop is genuinely interactive; sim remains sole authority (no
+  rules in meshes/handlers; renderer imports sim for READS + intent types only).
+- Files: `src/renderer/interact.ts` (pure `translatePick`/`buildConfirmIntent` +
+  `legalTileTargets` + `InteractionController`: PointerEvents, tap/drag 7px split,
+  1-hover-raycast/frame, pooled rings + ghost, input lock, turn-key invalidation,
+  `CameraCue` hooks, `screenOfKind`/`markers`/`verify` accessors);
+  `src/renderer/table.ts` (owns controller, `attachInteraction`, hint line,
+  delegates selection); `src/renderer/{tickets,props}.ts` (logical-id userData);
+  `src/ui/app.ts` (confirm bar, arm buttons, side/cat toggles, `__interact` hook,
+  cue in debug); `src/ui/styles.css` (hint + confirm bar);
+  `tests/interact.test.ts` (12); `tests/browser/phase5.spec.ts` (11);
+  `tests/browser/phase4.spec.ts` (selection test updated for intent world).
+  Docs: INPUT_MODEL + ANIMATION_STATE_MACHINE annexes, UI_UX_SPEC §5 as-built.
+- Bugs found by tests (all fixed): (1) Playwright drops functions in returned
+  hooks → in-page call pattern; (2) DOM clicks scroll canvas out of view →
+  re-anchor before 3D clicks (also hardened test 9 against vacuous pass);
+  (3) tall stacks occlude ring targets → targeting-mode ray preference for
+  actionable kinds (real UX fix, not test-only).
+- Commands: `tsc`; `vitest`; `npm run build`; `npx playwright test` (system Chrome).
+- Test results:
+  - typecheck clean; build green.
+  - vitest: **73/73** (61 prior + 12 translator; soak re-run green, sim untouched).
+  - browser: **19/19** (4+4 prior suites + 11 interaction: pyramid ROLL, rings,
+    illegal-target, tile preview/confirm, cancel-clean, leg-bet intent, orbit≠game,
+    tap≠camera, handoff lock, overall secrecy, sync audit). Zero pageerrors.
+  - picking perf: tap raycasts event-driven; idle hover 0 raycasts/frame when
+    pointer still (measured PERF_PICK in suite log).
+- Known issues/limits: placeholders still abstract (by design); ring/tray visual
+  overlap at some angles (cosmetic); no cinematic cameras/movement (Phase 6+);
+  test hooks (`__camel/__table/__interact`) stay, documented.
+- Gate: every acceptance bullet passes ✅.
+- Next: **PHASE 6 — PRESENTATION (not started)**.

@@ -21,3 +21,13 @@ IDLE ──enqueue(events)──► ACTION_PRESENTATION ──expand──► EV
 4. Camera cues yield to user orbit after ≤1.2s; control always returns.
 5. Dice "physics" (if ever added) is cosmetic: result fixed before tumble starts.
 6. Reduced-motion: EVENT_SEQUENCE collapses to crossfade (same end poses).
+
+## Phase 5 — UI events vs GAME events (binding)
+- `GameEvent[]` (sim) and UI-only effects (hover, rings, ghost, selection,
+  hints, `CameraCue`) are separate streams. The interaction layer MUST NOT invent
+  game events: every state change arrives via `dispatch()` first, visuals follow.
+- Permitted minimal feedback (Phase 5): hover lift, selection scale, button
+  feedback, ghost preview, confirm bar. Full movement/stacking/dice/scoring
+  ceremony stays Phase 6+.
+- `InteractionController` state (armed/preview/selection) is presentation-only:
+  never serialized, cleared on turn change, re-validated after dispatches.

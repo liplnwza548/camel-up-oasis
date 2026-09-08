@@ -60,13 +60,24 @@
 
 Controls: drag orbit, wheel zoom (clamped), R = reset to tabletop. No camera ever blocks the action bar.
 
-## 5. Interaction details
+## 5. Interaction details (Phase 5 as-built; 3D + DOM dual path)
 
-- Roll: 1 click (if grey → inline chooser appears: ดำ/ขาว; atomic with roll).
-- Tile: click tile action → legal spaces glow on board (raycast → DOM highlight list too for a11y) → click space → side toggle (โอเอซิส/ภาพลวงตา) → confirm.
-- Leg bet: click pile → confirm. Overall: click winner/loser row → camel picker (secret) → confirm (face-down animation).
-- Confirm pattern: every action has select → confirm (misclick-safe for party play).
-- Errors: Thai toast + shake on button (e.g. "วางตรงนี้ไม่ได้ — ช่อง 1 ห้ามวาง").
+- Roll: 1 click — DOM button OR 3D pyramid tap (immediate; grey resolves by
+  rulebook color/exceptions, no chooser — Bible D1 supersedes the old line below).
+- Tile: DOM button or 3D "🎯"/own-tile tap arms targeting → legal spaces get gold
+  rings (sim-derived) → click space → ghost preview → side toggle (เชียร์/โห่) →
+  ยืนยัน/ยกเลิก. Illegal spaces explain via hint; misses cancel.
+- Leg bet: DOM pile button OR 3D pile tap (immediate, top card).
+- Overall: DOM hand buttons OR 3D deck tap → pick camel on the PUBLIC board →
+  category toggle → ยืนยัน/ยกเลิก. Colors never leak (counts only for others).
+- Partnership (6+): DOM button OR 3D coin-placard tap (immediate if legal).
+- Confirmation rules: immediate = reversible-cheap (roll/bet/pair); disruptive =
+  preview+confirm (tile/overall). No undo/redo (deferred).
+- Camera/input separation: drags orbit, taps interact (7px slop); camera never
+  moves on gameplay taps and gameplay never fires on drags (browser-proven).
+- Errors: Thai hint line + toast (e.g. "วางช่อง 1 ไม่ได้"); rejections never queued.
+- Selection: scale-only highlight, survives re-renders (controller-owned), cleared
+  on turn change for previews, kept for inspection selection.
 
 ## 6. Accessibility & i18n
 
