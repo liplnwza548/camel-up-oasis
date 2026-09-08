@@ -89,3 +89,27 @@ All budgets validated in vertical slice on iGPU hardware.
 - [ ] Worst-case turn ≤4s at 1x on baseline laptop; scoring ≤4s.
 - [ ] Renderer imports nothing from sim mutators (only types + selectors + events).
 - [ ] No authoritative reads from scene graph (grep gate: no `scene.getObject` in scoring/decisions).
+
+## 9. Phase 6 as-built record (measured)
+
+Modules: `tween.ts` (pooled engine), `present.ts` (pure planner: events+targets →
+beats; camera priority finish > dice/move > none), `presenter.ts` (IDLE →
+PRESENTATION → SEQUENCE → COMPLETE → IDLE; `finish()` skip; NORMAL/FAST 0.45×;
+reduced-motion collapse), `audio.ts` (12 synth triggers, lazy ctx, persisted
+mute), `fx.ts` (24-sprite pooled dust). Executor: audio/fx/pulse fire-and-forget;
+moves block (220ms/space, 400–1100 clamp, arc hop, shortest-path yaw); camera
+flies out once per plan max and restores the exact saved pose; new intent
+collapses the live sequence instantly (never queues — proven by the Phase 3
+golden suite passing unchanged).
+
+Mapping to the §2 catalog (compact patterns, not 12 cinematics): dice =
+shake+die+pyramid pulse + dice shot; moves (plain/stack/crazy/shift) = hop arc +
+dust + action shot; tile ±1 = tileGood/tileBad + chained shift beat (UNDER
+insertion shown by target poses); bets/partnership/tiles = card blip, no camera;
+payouts = coin/score; leg end = score; finish = finish shot + deterministic sine
+shake + fanfare + dust. Worst NORMAL roll ≈ 2s; FAST ≈ 0.9s; skip = instant.
+
+Budgets held (§2): roll path ≤ ~2s < 4s. Red-motion: durations → 5ms, no shake,
+no camera moves, same end poses. Audio degrades silently (headless/denied).
+Perf: tweens bounded per plan; FX pool-capped (peak telemetered); hover 0
+raycasts/frame idle; measured suite deltas in IMPLEMENTATION_STATUS.

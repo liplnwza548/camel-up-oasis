@@ -112,8 +112,7 @@ export class App {
       camera: () => this.table?.cameraState() ?? null,
     };
     (window as unknown as { __interact: unknown }).__interact = {
-      armed: () => this.table?.interaction?.armed ?? null,
-      preview: () => this.table?.interaction?.preview ?? null,
+      armed: () => this.table?.interaction?.armed ?? null,      preview: () => this.table?.interaction?.preview ?? null,
       rings: () => this.table?.interaction?.legalRingPositions() ?? [],
       markers: () => this.table?.interaction?.markers() ?? null,
       side: () => this.table?.interaction?.side ?? null,
@@ -132,6 +131,16 @@ export class App {
       screenOf: (kind: string, id?: string) => this.table?.interaction?.screenOfKind(
         kind as 'pyramid' | 'space' | 'legpile' | 'overall' | 'camel' | 'placard', id ?? '',
       ) ?? null,
+    };
+    (window as unknown as { __present: unknown }).__present = {
+      state: () => this.table?.presentState ?? 'NO_TABLE',
+      presenting: () => this.table?.presenting ?? false,
+      skip: () => this.table?.skipPresentation(),
+      setSpeed: (m: 'normal' | 'fast') => this.table?.setSpeed(m),
+      speed: () => this.table?.speed ?? 'normal',
+      setRM: (v: boolean) => this.table?.setReducedMotion(v),
+      beats: () => this.table?.lastPlanBeats() ?? 0,
+      dustPeak: () => (this.table as unknown as { dustPeak?: () => number })?.dustPeak?.() ?? null,
     };
   }
 
@@ -166,8 +175,23 @@ export class App {
 
   submit(intent: Intent): void {
     if (!this.session || this.session.handoffFor) return;
-    applyIntent(this.session, intent);
+    const r = applyIntent(this.session, intent);
     this.render();
+    this.present(r.events);
+  }
+
+  /**
+   * Hand committed events to the presenter (event-driven presentation).
+   * Test pipeline (tryIntent) skips this and snaps — same sim, no show.
+   */
+  private present(events: GameEvent[]): void {
+    if (!this.session || !this.table || this.glFailed) return;
+    try {
+      this.table.playEvents(events, this.session.state);
+      this.render();
+    } catch (e) {
+      this.glFailed = String(e);
+    }
   }
 
   render(): void {
@@ -202,7 +226,8 @@ export class App {
           },
           canInteract: () => {
             const st = this.session?.state;
-            return !!st && st.phase === 'PLAYER_TURN' && !this.session?.handoffFor;
+            return !!st && st.phase === 'PLAYER_TURN' && !this.session?.handoffFor
+              && !this.table?.presenting;
           },
           ownTileOnBoard: () => {
             const st = this.session?.state;
@@ -214,6 +239,7 @@ export class App {
             const r = applyIntent(this.session, intent);
             this.table?.interaction?.revalidate();
             this.render();
+            this.present(r.events);
             return r.ok ? { ok: true } : { ok: false, code: r.code };
           },
           onHint: () => undefined, // hint line is painted by TableApp directly
@@ -230,7 +256,10 @@ export class App {
       }
     }
     try {
-      this.table?.sync(this.session.state);
+      // While presenting, meshes are mid-flight: never snap camels here
+      // (playEvents owns them until COMPLETE/skip resolves to target).
+      if (!this.table?.presenting) this.table?.sync(this.session.state);
+      if (this.table) this.table.onPresentDone = () => this.render();
       const st = this.session.state;
       const key = st.phase === 'PLAYER_TURN'
         ? `${st.phase}:${st.players[st.activeIdx]!.id}:leg${st.leg}`
@@ -272,6 +301,7 @@ export class App {
       <h2 data-testid="handoff-name">ส่งเครื่องให้ ${esc(p.name)} (${p.id})</h2>
       <p>อย่าให้คนอื่นเห็นมือ/แทงลับของคุณ</p>
       ${result}
+      ${this.viewPresentBar()}
       <button data-testid="handoff-confirm" id="handoff-confirm">ฉันคือ ${esc(p.name)} — เริ่มเทิร์น</button>
     </div>`;
   }
@@ -390,10 +420,22 @@ export class App {
         </div>
       </div>
       <h3>Actions (ถูกกฎหมายเท่านั้น)</h3><div id="actions">${actions}</div>
+      ${this.viewPresentBar()}
       ${this.viewConfirmBar()}
       <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
       <h3>Feed</h3><div id="feed">${feed}</div>
       ${debug}
+    </div>`;
+  }
+
+  /** Presentation controls: shared by turn + handoff screens so skip/speed
+   *  stay reachable while a sequence plays behind either screen. */
+  viewPresentBar(): string {
+    return `<div id="present-bar">
+      <button data-testid="speed-toggle" id="speed-toggle">ความเร็ว: ${this.table?.speed === 'fast' ? 'เร็ว' : 'ปกติ'}</button>
+      ${this.table?.presenting ? '<button data-testid="skip-btn" id="skip-btn">ข้าม ⏩</button>' : ''}
+      <button data-testid="mute-btn" id="mute-btn">เสียง: ${this.table && !this.table.muted ? 'เปิด' : 'ปิด'}</button>
+      <button data-testid="rm-toggle" id="rm-toggle">ลดการเคลื่อนไหว: ${this.table?.reducedMotion ? 'เปิด' : 'ปิด'}</button>
     </div>`;
   }
 
@@ -440,6 +482,7 @@ export class App {
       }).join(', ')}</span></h2>
       <div>อันดับอูฐ: ${st.ranking!.map(camelName).join(' &gt; ')}</div>
       <table id="final-table"><tr><th>ผู้เล่น</th><th>เงิน</th><th></th></tr>${table}</table>
+      ${this.viewPresentBar()}</table>
       <button data-testid="rematch" id="rematch">รีแมตช์ (ทีมเดิม seed ใหม่)</button>
       <button data-testid="back-setup" id="back-setup">ตั้งค่าใหม่</button>
     </div>`;
@@ -524,6 +567,25 @@ export class App {
     if (cfOk) cfOk.onclick = () => this.table?.interaction?.confirm();
     const cfCancel = q('#cf-cancel');
     if (cfCancel) cfCancel.onclick = () => this.table?.interaction?.cancel();
+    const spd = q('#speed-toggle');
+    if (spd) spd.onclick = () => {
+      const next = this.table?.speed === 'fast' ? 'normal' : 'fast';
+      this.table?.setSpeed(next);
+      this.table?.audio.play('ui');
+      this.render();
+    };
+    const skp = q('#skip-btn');
+    if (skp) skp.onclick = () => this.table?.skipPresentation();
+    const mut = q('#mute-btn');
+    if (mut) mut.onclick = () => {
+      this.table?.setMuted(!(this.table?.muted ?? true));
+      this.render();
+    };
+    const rmt = q('#rm-toggle');
+    if (rmt) rmt.onclick = () => {
+      this.table?.setReducedMotion(!this.table?.reducedMotion);
+      this.render();
+    };
     qAll('[data-all]').forEach((el) => {
       el.onclick = () => this.submit({
         type: 'PLACE_OVERALL', category: this.overallCat, camel: (el as HTMLElement).dataset.all as RacingColor,

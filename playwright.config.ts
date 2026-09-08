@@ -8,6 +8,7 @@ export default defineConfig({
     baseURL: 'http://localhost:4173',
     channel: 'chrome', // system Chrome; avoids browser download
     headless: true,
+    actionTimeout: 20000, // never hang silently on a missing control
   },
   webServer: {
     command: 'npm run build && npx vite preview --port 4173 --strictPort',

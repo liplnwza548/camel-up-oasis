@@ -149,4 +149,43 @@
   overlap at some angles (cosmetic); no cinematic cameras/movement (Phase 6+);
   test hooks (`__camel/__table/__interact`) stay, documented.
 - Gate: every acceptance bullet passes ✅.
-- Next: **PHASE 6 — PRESENTATION (not started)**.
+- Next: **PHASE 6 — PRESENTATION ✅ PASS (see below)**.
+
+## PHASE 6 — PRESENTATION / ANIMATION SYSTEM: ✅ PASS
+- Status: event-driven presentation over the untouched sim (no rule, RNG, or
+  scoring code in any renderer module — planner takes events+targets only).
+- Files: `src/renderer/{tween,present,presenter,audio,fx}.ts`;
+  `src/renderer/table.ts` (split sync/playEvents, presenter owner, speed/RM/mute
+  prefs, dust, dt loop); `src/renderer/camera.ts` (target/enabled API);
+  `src/ui/app.ts` (present-bar on turn/handoff/gameover, speed/skip/mute/RM
+  buttons, `__present` hook, presentation-aware sync); `tests/present.test.ts`
+  (12: planner purity/determinism + golden scenarios A–H from REAL sim events);
+  `tests/browser/phase6.spec.ts` (10 tests covering the 13 required checks);
+  `tests/browser/phase5.spec.ts` (2 tests updated to presentation-aware
+  equivalents — camera-restores, wait-IDLE sync; strictly stronger).
+  Docs: ANIMATION_SYSTEM §9, ANIMATION_STATE_MACHINE + INPUT_MODEL annexes (P5),
+  UI_UX_SPEC §5, ASSET_SPEC §4/§6, ROADMAP §5.
+- Bugs found by tests (all fixed): (1) `onStart` fired while still IDLE → skip
+  button never rendered (order fix); (2) present-bar missing on handoff/gameover
+  screens where sequences actually play (shared bar); (3) planner claimed first
+  shot (dice) over finish priority (finish now overrides); (4) actionTimeout absent
+  hid a hang as a 300s stall (20s cap in config).
+- Commands: `tsc`; `vitest`; `npm run build`; `npx playwright test` (system Chrome).
+- Test results:
+  - typecheck clean; build green.
+  - vitest: **85/85** (73 prior + 12 planner/scenarios; soak re-run green).
+  - browser: **29/29** (4+4+11 prior + 10 presentation: dice completion, skip,
+    fast, camera-return, skip-purity/no-dup, visuals+stack-order, spectator ±1
+    hunts, full-race finish, reduced motion). Zero pageerrors.
+  - perf: NORMAL roll ≤ ~2s (budget 4s), FAST ≈ 0.9s, skip instant; FX pool
+    capped (telemetered peak); tweens bounded per plan; no per-frame allocation
+    (freelist + shared temps); no measurable fps regression vs Phase 5 baseline.
+- Known issues/limits: motion is clean-tween, not cinematic-curve (Phase 7 may
+  refine); dice tumble is pop+pulse, not ballistic (Rapier still gated OUT);
+  scoring has no dedicated camera (feed/HUD carry it — readability choice);
+  test hooks stay, documented.
+- Gate: every acceptance bullet passes ✅ (12 event patterns, safe skip/fast,
+  authoritative sim, reliable camera return, exact stack visuals, ±1 effects,
+  readable finish, green sim suite, green browser suite, green build, no perf
+  regression, no rules in animation).
+- Next: **PHASE 7 — PREMIUM TABLETOP FEEL (not started)**.

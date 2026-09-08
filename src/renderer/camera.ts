@@ -34,6 +34,19 @@ export class TableOrbit {
     this.controls.update();
   }
 
+  /** Live orbit target (presenter drives this during camera cues). */
+  get target(): THREE.Vector3 {
+    return this.controls.target;
+  }
+
+  get enabled(): boolean {
+    return this.controls.enabled;
+  }
+
+  set enabled(v: boolean) {
+    this.controls.enabled = v;
+  }
+
   update(): void {
     this.controls.update();
   }

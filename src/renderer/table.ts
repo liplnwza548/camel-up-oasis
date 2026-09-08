@@ -15,7 +15,13 @@ import { TableOrbit } from './camera.js';
 import { buildScene } from './scene.js';
 import { InteractionController } from './interact.js';
 import type { InteractDeps } from './interact.js';
-import type { CamelProjection } from './project.js';
+import { Presenter } from './presenter.js';
+import type { SpeedMode } from './presenter.js';
+import { TweenEngine } from './tween.js';
+import { AudioEngine } from './audio.js';
+import { DustPool } from './fx.js';
+import type { Targets } from './present.js';
+import type { CamelProjection, CamelView } from './project.js';
 
 export interface SelectedInfo {
   kind: string;
@@ -41,7 +47,16 @@ export class TableApp {
   private tickets: ReturnType<typeof buildTickets>;
   private props: ReturnType<typeof buildProps>;
   interaction: InteractionController | null = null;
+  presenter: Presenter;
+  audio: AudioEngine;
+  /** App-level callback: presentation reached IDLE (re-render HUD controls). */
+  onPresentDone: () => void = () => undefined;
   private hintEl: HTMLDivElement;
+  private tweens = new TweenEngine();
+  private dust: DustPool;
+  private pyramid: THREE.Group;
+  private camelViews = new Map<CamelColor, CamelView>();
+  private lastT = 0;
   private lastProjection: CamelProjection[] = [];
   private lastState: GameState | null = null;
   private frames = 0;
@@ -69,7 +84,15 @@ export class TableApp {
     scene.add(board.group);
     this.camels = buildCamelRegistry();
     for (const g of this.camels.values()) scene.add(g);
-    scene.add(buildPyramid());
+    for (const [color, g] of this.camels) {
+      this.camelViews.set(color, {
+        position: g.position,
+        get rotationY() { return g.rotation.y; },
+        set rotationY(v: number) { g.rotation.y = v; },
+      });
+    }
+    this.pyramid = buildPyramid();
+    scene.add(this.pyramid);
     this.dice = buildDice();
     scene.add(this.dice.group);
     this.tickets = buildTickets();
@@ -90,18 +113,63 @@ export class TableApp {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
     this.resize();
+    // Presentation stack (event-driven; sim stays authoritative).
+    this.audio = new AudioEngine();
+    this.dust = new DustPool(scene);
+    try {
+      this.presenter = new Presenter({
+        scene,
+        camera: this.orbit.camera,
+        controls: this.orbit,
+        camels: this.camels,
+        pyramid: this.pyramid,
+        findDice: (key) => this.findDice(key),
+        dust: this.dust,
+        audio: this.audio,
+        tweens: this.tweens,
+        snap: (t) => this.snapTargets(t),
+        onDone: () => this.onPresentDone(),
+        onStart: () => this.onPresentDone(),
+        audit: (import.meta as unknown as { env: { DEV: boolean } }).env.DEV
+          ? () => this.verifySync().mismatches
+          : undefined,
+      });
+    } catch (e) {
+      void e;
+      // Presenter construction must never break the table; fallback below.
+      this.presenter = null as unknown as Presenter;
+    }
+    // Speed + reduced-motion prefs (persisted; RM defaults to OS setting).
+    try {
+      const sp = localStorage.getItem('cu-speed');
+      if (this.presenter) this.presenter.speed = sp === 'fast' ? 'fast' : 'normal';
+      const rm = localStorage.getItem('cu-rm');
+      if (this.presenter) {
+        this.presenter.reducedMotion = rm === null
+          ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          : rm === '1';
+      }
+    } catch {
+      /* private mode */
+    }
+    this.lastT = performance.now();
     const loop = (): void => {
       if (this.disposed) return;
       requestAnimationFrame(loop);
+      const now = performance.now();
+      const dt = now - this.lastT;
+      this.lastT = now;
       this.orbit.update();
       this.interaction?.frame();
+      this.presenter?.update(dt);
+      this.dust.update(dt);
       this.renderer.render(this.scene, this.orbit.camera);
       this.frames += 1;
-      const now = performance.now();
-      if (now - this.fpsAt >= 500) {
-        this.fps = Math.round((this.frames * 1000) / (now - this.fpsAt));
+      const now2 = performance.now();
+      if (now2 - this.fpsAt >= 500) {
+        this.fps = Math.round((this.frames * 1000) / (now2 - this.fpsAt));
         this.frames = 0;
-        this.fpsAt = now;
+        this.fpsAt = now2;
         this.paintStats();
       }
     };
@@ -136,23 +204,50 @@ export class TableApp {
   interactionTurn(key: string): void {
     this.interaction?.setTurnKey(key);
   }
-  /** Project authoritative state into every visual. The ONLY sync entry. */
+
+  /**
+   * Full snap to sim state (boot, rematch, test pipeline, skip target).
+   * Gameplay path uses playEvents() so camels animate instead of teleporting.
+   */
   sync(s: GameState): void {
-    const proj = projectCamels(s);
-    const views = new Map();
-    for (const [color, g] of this.camels) {
-      views.set(color, {
-        position: g.position,
-        get rotationY() { return g.rotation.y; },
-        set rotationY(v: number) { g.rotation.y = v; },
-      });
-    }
-    applyProjection(views, proj);
-    this.lastProjection = proj;
+    applyProjection(this.camelViews, projectCamels(s));
+    this.lastProjection = projectCamels(s);
     this.lastState = s;
     this.dice.sync(s);
     this.tickets.sync(s);
     this.props.sync(s);
+  }
+
+  /**
+   * Gameplay entry: snap ledgers (dice/tents/tickets/coins are result displays)
+   * and hand camel motion + camera/FX/audio to the presenter. If the presenter
+   * is unavailable, fall back to a full snap (never leave stale camels).
+   */
+  playEvents(events: import('../sim/index.js').GameEvent[], s: GameState): void {
+    this.lastState = s;
+    this.dice.sync(s);
+    this.tickets.sync(s);
+    this.props.sync(s);
+    if (!this.presenter) {
+      this.sync(s);
+      return;
+    }
+    const targets = projectCamels(s);
+    this.lastProjection = targets;
+    const map = new Map(targets.map((p) => [p.color, { world: p.world, rotY: p.rotY }]));
+    this.presenter.play(events, map);
+  }
+
+  /** Snap helper shared with the presenter (skip/COMPLETE paths). */
+  snapTargets(t: Targets): void {
+    const proj = this.lastProjection.map((p) => {
+      const pose = t.get(p.color);
+      return pose
+        ? { color: p.color, logicPos: p.logicPos, level: p.level, world: pose.world, rotY: pose.rotY }
+        : p;
+    });
+    applyProjection(this.camelViews, proj);
+    if (this.lastState) this.lastProjection = projectCamels(this.lastState);
   }
 
   /**
@@ -217,6 +312,71 @@ export class TableApp {
     let spaces = 0;
     this.scene.traverse((o) => { if (o.userData.kind === 'space') spaces++; });
     return { camels: this.camels.size, spaces };
+  }
+
+  // ---- presentation controls (HUD buttons + tests) ----
+  get presenting(): boolean {
+    return this.presenter?.presenting ?? false;
+  }
+
+  get presentState(): string {
+    return this.presenter?.state ?? 'NO_PRESENTER';
+  }
+
+  skipPresentation(): void {
+    this.presenter?.finish();
+  }
+
+  get speed(): SpeedMode {
+    return this.presenter?.speed ?? 'normal';
+  }
+
+  setSpeed(mode: SpeedMode): void {
+    if (this.presenter) this.presenter.speed = mode;
+    try {
+      localStorage.setItem('cu-speed', mode);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  get reducedMotion(): boolean {
+    return this.presenter?.reducedMotion ?? false;
+  }
+
+  setReducedMotion(v: boolean): void {
+    if (this.presenter) this.presenter.reducedMotion = v;
+    try {
+      localStorage.setItem('cu-rm', v ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }
+
+  get muted(): boolean {
+    return this.audio?.muted ?? true;
+  }
+
+  setMuted(m: boolean): void {
+    this.audio?.setMuted(m);
+  }
+
+  lastPlanBeats(): number {
+    return this.presenter?.lastBeats.length ?? 0;
+  }
+
+  dustPeak(): number {
+    return this.dust?.peak ?? 0;
+  }
+
+  /** Dice meshes for the result pulse (public revealed faces only). */
+  private findDice(key: string): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    this.dice.group.traverse((o) => {
+      const u = o.userData as Record<string, unknown>;
+      if (u.kind === 'die' && u.revealed === true && u.die === key) out.push(o);
+    });
+    return out;
   }
 
   selectedInfo(): SelectedInfo | null {

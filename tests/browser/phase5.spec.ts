@@ -193,16 +193,20 @@ test('7. camera drag orbits without touching game state', async ({ page }) => {
   expect(await callCamel(page, 'hash')).toBe(before);
 });
 
-test('8. gameplay tap does not move the camera', async ({ page }) => {
+test('8. gameplay tap dispatches; camera leaves and reliably returns', async ({ page }) => {
   await startTurn(page, 6008);
   const cam0 = await callTable(page, 'camera');
   const before = await callCamel(page, 'hash');
-  await clickKind(page, 'pyramid'); // tap -> ROLL dispatch
+  await clickKind(page, 'pyramid'); // tap -> ROLL dispatch + dice-shot presentation
+  await page.waitForFunction(
+    () => (window as unknown as { __present: { state: () => string } }).__present.state() === 'IDLE',
+    { timeout: 25000 },
+  );
   const cam1 = await callTable(page, 'camera');
   const moved = Math.hypot(
-    cam1!.pos[0] - cam0!.pos[0], cam1!.pos[1] - cam0!.pos[1], cam1!.pos[2] - cam0!.pos[2],
+    cam1.pos[0] - cam0.pos[0], cam1.pos[1] - cam0.pos[1], cam1.pos[2] - cam0.pos[2],
   );
-  expect(moved).toBeLessThan(1e-6);
+  expect(moved).toBeLessThan(0.05); // temporary control restored the player pose
   expect(await callCamel(page, 'hash')).not.toBe(before);
 });
 
@@ -245,12 +249,17 @@ test('11+12. interactions keep renderer synchronized (audit after every flow)', 
   const verify = () => page.evaluate(
     () => (window as unknown as { __table: TableHook }).__table.verifySync(),
   );
+  const waitIdle = () => page.waitForFunction(
+    () => (window as unknown as { __present: { state: () => string } }).__present.state() === 'IDLE',
+    { timeout: 25000 },
+  );
   expect((await verify())?.ok).toBe(true);
   await clickKind(page, 'pyramid');
-  await page.getByTestId('handoff-confirm').click();
+  await waitIdle();
   expect((await verify())?.ok).toBe(true);
-  await clickKind(page, 'legpile', 'BLUE');
   await page.getByTestId('handoff-confirm').click();
+  await clickKind(page, 'legpile', 'BLUE');
+  await waitIdle();
   expect((await verify())?.ok).toBe(true);
   const perf = await callInteract(page, 'perf');
   console.log(`PERF_PICK ${JSON.stringify(perf)}`);

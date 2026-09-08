@@ -74,5 +74,7 @@ scoring → selectors/serialize → harness → fixtures → fuzz green` before 
   Next: **PHASE 4 — 3D DIGITAL TABLE** ✅ PASS (see IMPLEMENTATION_STATUS.md).
   Next: **PHASE 5 — INTERACTION** ✅ PASS (translator + controller + confirm bar +
   11-test browser suite, 19/19 total; details in IMPLEMENTATION_STATUS.md).
-  Next: **PHASE 6 — PRESENTATION** (gated, not started: event-driven animation
-  state machine, CameraCue consumption, minimal→cinematic motion, skip-safe).
+  Next: **PHASE 6 — PRESENTATION** ✅ PASS (planner + presenter + audio + FX,
+  skip/fast/RM safe, 13-test browser suite; details in IMPLEMENTATION_STATUS.md).
+  Next: **PHASE 7 — PREMIUM TABLETOP FEEL** (gated, not started: tactile dice/
+  pyramid, cinematic stacking polish, contextual camera, sound sync, restrained FX).

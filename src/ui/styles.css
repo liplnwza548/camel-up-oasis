@@ -8,6 +8,9 @@ body { font-family: system-ui, sans-serif; margin: 12px; background: #eee; color
 #gl-fallback { color: #fff; padding: 20px; }
 #confirm-bar { border: 2px solid #7d6608; background: #fef9e7; padding: 6px 10px; margin: 6px 0; }
 #confirm-bar button { font-weight: bold; }
+#present-bar { margin: 6px 0; }
+#present-bar button { font-size: 13px; }
+#skip-btn { background: #f9ebea; border: 2px solid #922b21; font-weight: bold; }
 .cols { display: flex; gap: 16px; flex-wrap: wrap; }
 .space { border: 1px solid #999; background: #fff; margin: 2px 0; padding: 2px 6px; }
 .camel { background: #ddd; padding: 0 4px; margin-right: 2px; }

@@ -52,6 +52,12 @@ Triggers (names frozen): `shake, die_land, hop, land_stack, tile_fire, coin, car
 score_tick, fanfare, error, ui_click`. Synth via WebAudio oscillators+noise; master
 gain + mute persisted. Final SFX: 44.1kHz OGG, <100KB each, same trigger names.
 
+Phase 6 as-built (`src/renderer/audio.ts`): all 12 triggers synthesized
+(shake=filtered noise, die=thock+tone, hop=two-blip, land=thud, tileGood=major-up,
+tileBad=minor-down, card=click, coin=two-tone, score/fanfare=arpeggios,
+error=buzz, ui=tick). Lazy AudioContext on first gesture, persisted mute
+(`cu-muted`), total try/catch — silent no-op headless/denied. Zero assets.
+
 ## 5. Acceptance criteria (assets)
 
 - [ ] `asset-check` passes on placeholder set (anchors + budgets).
