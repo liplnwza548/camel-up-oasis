@@ -1,0 +1,91 @@
+# ANIMATION SYSTEM — event-driven view layer
+
+> Law: animation NEVER changes authoritative rules. Sim commits instantly;
+> renderer plays the `GameEvent[]` queue as sequences, then signals ready.
+> No gameplay reads from meshes. No `Math.random` in sim-driven motion
+> (visual-only jitter uses a separate non-authoritative PRNG).
+
+## 1. Pipeline
+
+```
+dispatch(action) → sim commits → GameEvent[] appended
+  → AnimationDirector.enqueue(events)
+    → per-event Sequence (tween/keyframe/sound/camera cue)
+      → play in order (skippable, see §5)
+        → onQueueEmpty: signal 'ready-for-input' → UI enables next turn
+```
+
+- `AnimationDirector` owns: queue, clock, active tweens, camera cues, sound triggers.
+- `GameState` is read-only input (start/end poses). Interpolations derive from
+  `(from, to, carried, stack)` event data — never by querying "who should win".
+- State confirmation = renderer acknowledges queue drain; sim needs nothing back
+  (fire-and-forget with backpressure on input only).
+
+## 2. Sequence catalog (event → beats → timing budget)
+
+| Game event(s) | Sequence beats | Budget |
+|---|---|---|
+| `DIE_REVEALED` + shake | camera→dice cam; pyramid shake (0.4s); die pops + tumbles (0.9s); face settle + label | ≤1.5s |
+| `CAMEL_MOVED` (plain) | action cam; camel hop per space (0.18s/space); dust puff; land squash | 0.5–1.2s |
+| `CAMEL_MOVED` (carrying stack) | whole unit lifts as one rigid group; waddle; lands together; height stagger | ≤1.6s |
+| `STACK_LANDED` (jump on top) | incoming unit arcs; resident stack squashes; newcomer settles on top | ≤0.9s |
+| `TILE_TRIGGERED` | tile flashes side color; coin flies tile→owner tray; unit slides ±1 | ≤1.2s |
+| `TILE_PLACED/MOVED` | card flies hand→space; flip if side changed; snap + shadow | ≤0.8s |
+| `LEG_BET_TAKEN` / `OVERALL_BET_PLACED` | card slides deck→player / →pyramid slot (face-down for overall) | ≤0.7s |
+| `COIN_GAINED/LOST` | coin arc bank↔tray; counter ticks; sound | ≤0.8s (batched in scoring) |
+| `LEG_ENDED/LEG_SCORED` | scoring cam; rank-ordered payouts cascade; tickets dissolve | ≤3.0s total |
+| `RACE_FINISHED` | finish cam slow push-in; winner rear-up; coin fountain; banner (DOM) | ≤3.5s |
+
+Total worst-case turn: roll path ≤ ~4s; non-roll ≤ ~1s. Scoring phases ≤ ~4s.
+All budgets validated in vertical slice on iGPU hardware.
+
+## 3. Implementation notes (Three.js)
+
+- One `AnimationMixer`-free approach for board pieces: procedural tween system
+  (`clock, easeInOutCubic/outBack`) driving `position/quaternion/scale` — predictable,
+  serializable-friendly, no GLB-embedded animation dependency in V1.
+- Grouping: each space-stack = `THREE.Group`; moving unit re-parented to a
+  `carryGroup` for the move, then re-parented to destination group (visual only).
+- Dice: low-poly d6 with rounded shader; face pips via canvas texture per color.
+  Tumble = scripted ballistic + spin decay (NOT Rapier by default; Rapier only if
+  playtest demands real tumbling — gated, see §6).
+- Coins/cards/tiles: instanced meshes (coins) + pooled card meshes; no per-frame allocation.
+- Sounds: WebAudio synth pops/clinks (no licensed SFX in repo); mute + volume in HUD.
+
+## 4. Camera direction (cues, not control)
+
+- Director emits camera cues; `CameraRig` blends (damped lerp, 0.8–1.2s):
+  tabletop (default) → dice (roll) → action (move) → scoring → finish.
+  User orbit (OrbitControls, damped, clamped polar/zoom) always available;
+  cues never lock input >1.2s and never hide HUD-critical state.
+- Full camera spec (poses, FOV, transitions) lives in `UI_UX_SPEC.md` §4.
+
+## 5. Skip, speed, accessibility
+
+- "Skip" button + keyboard (Space) drains queue instantly to end poses (state already committed — safe).
+- Speed toggle: 1x / 2x (timing scale). Reduced-motion mode: crossfade poses, no shake/bounce (WCAG-friendly).
+- Color-blind-safe camel accents (shape + pattern, not hue alone) — asset requirement.
+
+## 6. Rapier policy (optional, gated)
+
+- Default: NO physics engine. Scripted tweens only.
+- Rapier allowed ONLY if vertical-slice playtest shows dice/stack feel is unconvincing AND
+  perf budget holds. Scope if enabled: dice tumble + coin scatter (visual clones, not
+  authoritative bodies; sim poses are still the landing truth — bodies are killed/blended
+  to event poses on settle).
+- Decision gate at end of Phase 1 (see `ROADMAP.md`).
+
+## 7. Failure handling
+
+- Missing GLB/texture → procedural fallback mesh (never blank, never crash).
+- Dropped frames → director uses wall-clock deltas; sequences shorten (not queue up).
+- WebGL unavailable → DOM fallback board (grid + emoji/Thai labels) so the sim game
+  remains fully playable (accessibility + test fallback).
+
+## 8. Acceptance criteria (animation layer)
+
+- [ ] Every `GameEvent` kind has a sequence (or explicit no-op) — compile-time exhaustiveness check.
+- [ ] Skip drains any queue to correct end poses (property test vs sim state).
+- [ ] Worst-case turn ≤4s at 1x on baseline laptop; scoring ≤4s.
+- [ ] Renderer imports nothing from sim mutators (only types + selectors + events).
+- [ ] No authoritative reads from scene graph (grep gate: no `scene.getObject` in scoring/decisions).

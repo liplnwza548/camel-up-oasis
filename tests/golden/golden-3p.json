@@ -1,0 +1,24 @@
+{
+  "seed": 7,
+  "players": 3,
+  "policy": "first-legal-intent",
+  "hash": "12f96e35",
+  "winners": [
+    "P2",
+    "P1"
+  ],
+  "finalMoney": {
+    "P0": 9,
+    "P2": 10,
+    "P1": 10
+  },
+  "legs": 4,
+  "logLength": 124,
+  "ranking": [
+    "RED",
+    "PURPLE",
+    "GREEN",
+    "BLUE",
+    "YELLOW"
+  ]
+}
