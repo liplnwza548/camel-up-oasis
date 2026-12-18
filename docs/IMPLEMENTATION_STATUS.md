@@ -287,3 +287,64 @@
   still aspirational (focus management landed, full flow untested).
 - Gate: every acceptance bullet passes ✅.
 - Next: **PHASE 10 — QA / PERFORMANCE (not started)**.
+
+## PHASE 10 — PLAYER-READY REDESIGN (layout · Thai-first · tutorial · toy art · solo vs bots): ✅ PASS (engineering gates) — ⚠ REAL-PLAYER TRIAL NOT RUN
+- Status: the "ugly playable" DOM shell was replaced by a full-screen game HUD per
+  `UI_UX_SPEC.md §2`: top bar (turn banner, phase chip, ซีด, วิธีเล่น, presentation
+  controls) · left rail (standings, dice/tickets, leg piles, compact DOM board) ·
+  center 3D table (persistent `#gl-host`, 832×732 at 1440×900) · right rail (me:
+  money/tickets/hand/overall + contextual actions + turn hint) · bottom feed.
+  Sim/AI/privacy untouched: `git diff` shows zero changes under `src/sim`, `src/ai`
+  and the existing browser suites (Phase 3–9) pass without edits.
+- Files changed: `src/ui/styles.css` (rewritten), `src/ui/app.ts` (viewSetup /
+  viewHandoff / viewTurn / viewGameOver markup, Thai event feed, tutorial state,
+  quick-solo, turn hint, wiring), `index.html` (title), `src/renderer/camels.ts`
+  (toy camel rebuild: merged body geometry + stripe bands + eyes, shared geos),
+  `src/renderer/materials.ts` (`toyMat`, refreshed camel palette),
+  `src/renderer/board.ts` (beveled toy tiles, warmer wood/sand),
+  `src/renderer/scene.ts` (gradient sky texture, ACES tone mapping, lights),
+  `tests/browser/phase10.spec.ts` (new, 6 tests).
+- What changed for the player:
+  - Layout: fixed app shell, no page scrolling at 1440×900; the 9 always-visible
+    items of `UI_UX_SPEC §3` are on screen (browser-asserted inside viewport).
+  - Thai-first: `Actions/Feed/rank/phase: PLAYER_TURN` labels gone; buttons say
+    "ช่อง N", event feed names camels as `แดง (RED)` etc. (identifiers kept for tests).
+  - Tutorial: first visit shows a 4-step Thai how-to panel (inline on setup);
+    "ข้าม" persists `cu-tutorial-seen`; top-bar "🎓 วิธีเล่น" reopens it (modal
+    in-game, inline on setup). Setup also shows the 4 steps + payout note.
+  - Solo vs bots: `🤖 เล่นคนเดียวกับบอท (คุณ 1 + บอทปกติ 2)` quick-solo button;
+    contextual `#turn-hint` derived from legal intents ("ตาคุณ — แตะพีระมิด…").
+  - Art: original procedural toy camels (rounded-box torso, capsule neck/legs/
+    tail, sphere hump/head/snout, cone ears, ring stripe bands = identity count
+    4..8; crazy blankets), painted-toy material, beveled sand tiles, gradient sky.
+- Commands: `npm run typecheck`; `npx vitest run --exclude "**/browser/**"`;
+  `npm run build`; `npx playwright test`.
+- Test results:
+  - typecheck clean; build green (644 kB JS / 11.9 kB CSS).
+  - vitest unit suite (browser specs excluded): **122 passed | 1 skipped**
+    (`ai-bench` gated); soak re-run green: 10,000 games, 2,514,645 turns,
+    failures=0.
+  - browser: **59/59** (53 prior Phase 3–9 + 6 Phase 10: 9-items-in-viewport at
+    1440×900, 900×700 usability, toy-camel close-up + stripe identity + perf,
+    tutorial skip/reopen, solo-vs-bots full game to GAME_OVER via UI clicks only,
+    no leftover English labels). Zero pageerrors. 1.5 min.
+  - perf (headless SwiftShader, phase4 boot probe): **61 fps · 203 calls ·
+    74,954 tris · 68 geos · 5 tex** vs today's pre-change baseline **59–60 fps ·
+    307–308 calls · 5,586 tris · 146–147 geos · 4 tex**. Draw calls −34%
+    (merged camel bodies), tris still 25% of the 300k budget.
+- Known issues/limits:
+  - ⚠ REAL-PLAYER TRIAL NOT RUN: `GAME_VISION.md §9` success #2 (new Thai player
+    finishes a full race unaided) is NOT yet verified — needs a real person to try.
+  - `npm test` (= plain `vitest run`) also picks up `tests/browser/*.spec.ts`
+    (Playwright) and fails with "Playwright Test did not expect test() to be
+    called here" — pre-existing (no vitest config excludes the browser dir), not
+    caused by Phase 10; use `npx vitest run --exclude "**/browser/**"` for units.
+  - Setup defaults stay `human` for all seats (Phase 3–9 tests rely on
+    handoff-confirm); the solo path is the quick-solo button + explicit seat-kind
+    selects.
+  - 3D art remains procedural (no GLB files); close-up toy read is good, world-
+    scale camels are small by design of the tabletop camera.
+  - At 900×700 the rails scroll internally (contextual controls below the fold).
+- Next: real Thai playtest session (record confusion points), then revisit
+  remaining `UI_UX_SPEC §7` acceptance items (keyboard-only full game, DOM
+  fallback board interactions).

@@ -36,29 +36,29 @@ function esc(s: string): string {
 
 function describeEvent(e: GameEvent): string {
   switch (e.kind) {
-    case 'GAME_STARTED': return `เริ่มเกม seed=${e.seed} เริ่มที่ ${e.starter}`;
+    case 'GAME_STARTED': return `เริ่มเกม (ซีด ${e.seed}) — เริ่มที่ ${e.starter}`;
     case 'TURN_STARTED': return `— ตาของ ${e.playerId} (ขาที่ ${e.leg})`;
     case 'PYRAMID_TICKET_TAKEN': return `${e.playerId} หยิบตั๋วพีระมิด (เหลือ ${e.remaining})`;
     case 'DIE_RELEASED':
       return e.die === 'GREY'
-        ? `ทอยได้เทา ${e.pips} (${e.greyColor}) → ${e.mover}`
-        : `ทอยได้ ${e.die} ${e.pips}`;
-    case 'CAMEL_MOVED': return `${e.mover} ${e.dir === 1 ? '→' : '←'} ${e.from}→${e.to}` +
-      (e.carried.length ? ` (พา ${e.carried.join(',')})` : '');
-    case 'STACK_LANDED': return `ลงช่อง ${e.space}: [${e.stack.join(',')}] (${e.mode})`;
-    case 'TILE_PLACED': return `วาง tile ${e.tile} @${e.pos} (${e.side})`;
-    case 'TILE_MOVED': return `ย้าย tile ${e.tile} ${e.from}→${e.to} (${e.side})`;
-    case 'TILE_TRIGGERED': return `tile ${e.tile} ทำงาน (${e.side} ${e.delta > 0 ? '+1' : '−1'}) เจ้าของ ${e.owner} +1`;
-    case 'LEG_BET_TAKEN': return `${e.playerId} เต็ง ${e.camel} (${e.value})`;
-    case 'OVERALL_PLACED': return `${e.playerId} แทงรวม ${e.category} (ลับ #${e.seq})`;
+        ? `ทอยได้เทา ${e.pips} (${e.greyColor === 'WHITE' ? 'ขาว' : 'ดำ'}) → ${e.mover}`
+        : `ทอยได้ ${camelName(String(e.die))} ${e.pips}`;
+    case 'CAMEL_MOVED': return `${camelName(String(e.mover))} ${e.dir === 1 ? 'เดินหน้า' : 'ถอยหลัง'} ${e.from}→${e.to}` +
+      (e.carried.length ? ` (พา ${e.carried.map((c) => camelName(String(c))).join(', ')})` : '');
+    case 'STACK_LANDED': return `ลงช่อง ${e.space}: [${e.stack.map((c) => camelName(String(c))).join(', ')}] (${e.mode})`;
+    case 'TILE_PLACED': return `วาง tile ${e.tile} ไว้ช่อง ${e.pos} (${e.side === 'CHEER' ? 'เชียร์ +1' : 'โห่ −1'})`;
+    case 'TILE_MOVED': return `ย้าย tile ${e.tile} ${e.from}→${e.to} (${e.side === 'CHEER' ? 'เชียร์ +1' : 'โห่ −1'})`;
+    case 'TILE_TRIGGERED': return `tile ${e.tile} ทำงาน (${e.side === 'CHEER' ? 'เชียร์ +1' : 'โห่ −1'}) — เจ้าของ ${e.owner} ได้ +1`;
+    case 'LEG_BET_TAKEN': return `${e.playerId} เต็งขา ${camelName(String(e.camel))} (จ่าย ${e.value})`;
+    case 'OVERALL_PLACED': return `${e.playerId} แทงรวม ${e.category === 'WINNER' ? 'ผู้ชนะ' : 'ที่โหล่'} (ลับ #${e.seq})`;
     case 'PARTNERSHIP_FORMED': return `จับคู่ ${e.a} + ${e.b}`;
-    case 'LEG_ENDED': return `จบขาที่ ${e.leg} ผู้นำ: ${e.ranking[0]}`;
+    case 'LEG_ENDED': return `จบขาที่ ${e.leg} — ผู้นำ: ${camelName(String(e.ranking[0]))}`;
     case 'PAYOUT': return `${e.playerId} ${e.delta >= 0 ? '+' : ''}${e.delta} (${e.lines.join('; ') || '—'})`;
     case 'PARTNER_COPY': return `${e.playerId} ก็อปปี้ ${e.desc} +${e.amount} จาก ${e.from}`;
-    case 'LEG_RESET': return `ขึ้นขาที่ ${e.leg} เริ่มที่ ${e.starter}`;
-    case 'RACE_FINISHED': return `จบการแข่งขัน! ${e.ranking[0]} ชนะ${e.byBackwardCross ? ' (ข้ามเส้นถอยหลัง)' : ''}`;
-    case 'OVERALL_REVEALED': return `เปิดแทงรวม ${e.category}: ${e.cards.map((c) => `${c.playerId}=${c.camel}`).join(', ') || '—'}`;
-    case 'GAME_OVER': return `GAME OVER ชนะ: ${e.winners.join(', ')}`;
+    case 'LEG_RESET': return `ขึ้นขาที่ ${e.leg} — เริ่มที่ ${e.starter}`;
+    case 'RACE_FINISHED': return `จบการแข่งขัน! ${camelName(String(e.ranking[0]))} ชนะ${e.byBackwardCross ? ' (ข้ามเส้นถอยหลัง)' : ''}`;
+    case 'OVERALL_REVEALED': return `เปิดแทงรวม ${e.category === 'WINNER' ? 'ผู้ชนะ' : 'ที่โหล่'}: ${e.cards.map((c) => `${c.playerId}=${camelName(String(c.camel))}`).join(', ') || '—'}`;
+    case 'GAME_OVER': return `จบเกม! ชนะ: ${e.winners.join(', ')}`;
     case 'ACTION_REJECTED': return `ปฏิเสธ ${e.playerId}: ${e.code}`;
     default: return (e as { kind: string }).kind;
   }
@@ -68,7 +68,13 @@ const CAMEL_TH: Record<string, string> = {
   RED: 'แดง', YELLOW: 'เหลือง', GREEN: 'เขียว', BLUE: 'ฟ้า', PURPLE: 'ม่วง',
   BLACK: 'ดำ', WHITE: 'ขาว',
 };
+const CAMEL_HEX: Record<string, string> = {
+  RED: '#d0483a', YELLOW: '#e6c619', GREEN: '#36b06c', BLUE: '#3b8fc4', PURPLE: '#9b5ec0',
+  BLACK: '#555555', WHITE: '#eeeeee',
+};
 const camelName = (c: string): string => `${CAMEL_TH[c] ?? c} (${c})`;
+const swatch = (c: string): string =>
+  `<span class="swatch" style="background:${CAMEL_HEX[c] ?? '#999'}"></span>`;
 
 interface SetupDraft { count: number; names: string[]; kinds: SeatKind[]; seed: string }
 
@@ -89,6 +95,7 @@ export class App {
   tileSide: Side = 'CHEER';
   overallCat: BetCategory = 'WINNER';
   private lastScreen = '';
+  private tutorialOpen = false;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
   private botGen = 0;
   private aiFlashes = 0;
@@ -196,6 +203,36 @@ export class App {
     if (this.session.state.phase === 'GAME_OVER') return 'gameover';
     if (this.session.handoffFor) return 'handoff';
     return 'turn';
+  }
+
+  // ---------------- tutorial / help (Phase 10) ----------------
+  private tutorialSeen(): boolean {
+    try { return localStorage.getItem('cu-tutorial-seen') === '1'; } catch { return false; }
+  }
+  private markTutorialSeen(): void {
+    try { localStorage.setItem('cu-tutorial-seen', '1'); } catch { /* private mode */ }
+  }
+  /** Shared Thai how-to content: 4 steps (UI_UX_SPEC §1). */
+  viewTutorialSteps(): string {
+    return `<ol class="tut-steps">
+      <li><b>🎲 ทอยลูกเต๋า</b> — แตะพีระมิดกลางโต๊ะ หรือกดปุ่ม “ทอยลูกเต๋า” เพื่อให้อูฐเดิน (มีตั๋วพีระมิด 5 ใบต่อขา)</li>
+      <li><b>🎯 วางไทล์</b> — เลือกช่องอูฐแล้ววางไทล์ “เชียร์ +1” หรือ “โห่ −1” (ไทล์ทำงานเมื่ออูฐเดินมาถึง)</li>
+      <li><b>🎟️ เต็งขา</b> — ทายว่าอูฐตัวไหนจะนำเมื่อจบขา (ถูกได้เงินตามกอง)</li>
+      <li><b>🤫 แทงรวมลับ</b> — ทายผู้ชนะ/ที่โหล่ของทั้งเกมด้วยการ์ดในมือ เก็บเป็นความลับจนจบเกม</li>
+    </ol>
+    <p class="note-line">จบขาแล้วได้เงิน — ใครมีเงินมากสุดตอนจบเกมคือผู้ชนะ</p>`;
+  }
+  /** Modal help (turn screen): opened from the top-bar วิธีเล่น button. */
+  viewTutorialOverlay(): string {
+    return `<div id="tutorial-overlay" class="tutorial-overlay" data-testid="tutorial-overlay" role="dialog" aria-modal="true" aria-label="วิธีเล่น">
+      <div class="overlay-card tutorial-card">
+        <h2>🎓 วิธีเล่นใน 4 ขั้น</h2>
+        ${this.viewTutorialSteps()}
+        <div class="handoff-actions">
+          <button data-testid="tutorial-close" id="tutorial-close" class="primary">เข้าใจแล้ว — ปิด</button>
+        </div>
+      </div>
+    </div>`;
   }
 
   start(count: number, names: string[], seed: number, kinds: SeatKind[] = []): void {
@@ -332,19 +369,52 @@ export class App {
       const opts = seatKinds.map((k) =>
         `<option value="${k.v}"${(this.draft.kinds[i] ?? 'human') === k.v ? ' selected' : ''}>${k.label}</option>`,
       ).join('');
-      return `<label>ชื่อ P${i}: <input data-testid="name-${i}" data-name="${i}" value="${esc(this.draft.names[i] ?? '')}" />` +
-        ` <select data-testid="seat-kind-${i}" data-kind="${i}">${opts}</select></label>`;
+      return `<div class="seat-row"><span class="seat-badge">P${i}</span>` +
+        `<input data-testid="name-${i}" data-name="${i}" aria-label="ชื่อผู้เล่น P${i}" value="${esc(this.draft.names[i] ?? '')}" />` +
+        `<select data-testid="seat-kind-${i}" data-kind="${i}" aria-label="ประเภทที่นั่ง P${i}">${opts}</select></div>`;
     }).join('');
     const counts = [3, 4, 5, 6, 7, 8].map((n) =>
       `<option value="${n}"${n === this.draft.count ? ' selected' : ''}>${n} คน</option>`,
     ).join('');
     return `<div id="screen-setup">
-      <h1>Camel Up 2nd Edition (Thai) — ugly playable</h1>
-      <label>ผู้เล่น: <select data-testid="setup-count" id="setup-count">${counts}</select></label>
-      <div>${nameInputs}</div>
-      <label>Seed: <input data-testid="setup-seed" id="setup-seed" value="${esc(this.draft.seed)}" /></label>
-      <p>6+ คน: มี action จับคู่ (partnership) | hot-seat ผลัดกันเล่น + จอส่งเครื่อง</p>
-      <button data-testid="start-game" id="start-game">เริ่มเกม</button>
+      <div class="setup-card">
+        <header class="setup-head">
+          <div class="brand-big">🐫 <span>Camel Up</span> · ฉบับไทย</div>
+          <h1>Camel Up 2nd Edition — โต๊ะอูฐไทย</h1>
+          <p class="sub">เกมกระดานอูฐสุดป่วน: ทอยลูกเต๋า วางไทล์เชียร์/โห่ เต็งขา และแทงรวมลับ</p>
+        </header>
+        <div class="setup-grid">
+          <section class="setup-form">
+            <button data-testid="quick-solo" id="quick-solo" class="primary big quick-solo">🤖 เล่นคนเดียวกับบอท <small>(คุณ 1 + บอทปกติ 2)</small></button>
+            <div class="or-line"><span>หรือตั้งค่าเองด้านล่าง</span></div>
+            <label class="field">จำนวนผู้เล่น
+              <select data-testid="setup-count" id="setup-count">${counts}</select>
+            </label>
+            <div class="seat-list">${nameInputs}</div>
+            <p class="note-line">ประเภทที่นั่ง: <b>คน</b> = ผู้เล่นจริงบนเครื่องนี้ · <b>บอท</b> = คอมเล่นเอง (ง่าย/ปกติ/เก่ง)</p>
+            <label class="field">ซีด (seed)
+              <input data-testid="setup-seed" id="setup-seed" value="${esc(this.draft.seed)}" />
+            </label>
+            <p class="note-line">6+ คน: มีปุ่มจับคู่ (partnership) · ผลัดกันเล่นบนเครื่องเดียว</p>
+            <button data-testid="start-game" id="start-game" class="primary big">▶ เริ่มเกม</button>
+          </section>
+          <aside class="setup-side">
+            ${this.tutorialOpen || !this.tutorialSeen()
+              ? `<div class="howto-card" id="tutorial-panel" data-testid="tutorial-panel">
+                  <h3>🎓 วิธีเล่นใน 4 ขั้น</h3>
+                  ${this.viewTutorialSteps()}
+                  <div class="handoff-actions">
+                    <button data-testid="tutorial-skip" id="tutorial-skip" class="ghost">ข้าม — ไม่ต้องแสดงอีก</button>
+                  </div>
+                </div>`
+              : `<div class="howto-card">
+                  <h3>🎓 วิธีเล่น</h3>
+                  <p class="note-line">ลืมวิธีเล่นใช่ไหม? เปิดดูได้ตลอดเวลา</p>
+                  <button data-testid="help-btn" id="help-btn" class="ghost">เปิดวิธีเล่น</button>
+                </div>`}
+          </aside>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -353,7 +423,7 @@ export class App {
     const s = this.session!;
     const p = s.state.players.find((x) => x.id === s.handoffFor)!;
     const result = s.lastEvents.length
-      ? `<h3>ผลล่าสุด (สาธารณะ)</h3><div id="handoff-feed">${
+      ? `<h3>📜 ผลล่าสุด (สาธารณะ)</h3><div id="handoff-feed">${
         s.lastEvents.map((e) => `<div>${esc(describeEvent(e))}</div>`).join('')
       }</div>`
       : '';
@@ -361,18 +431,24 @@ export class App {
     if (kind !== 'human') {
       // Bot turn: thinking indicator only — the bot's hand is never rendered.
       return `<div id="screen-handoff">
-        <h2 data-testid="handoff-name">${esc(p.name)} (${p.id}) กำลังคิด…</h2>
-        <div id="thinking" data-testid="thinking">🤖 บอท (${kind}) กำลังเลือก…</div>
-        ${result}
-        ${this.viewPresentBar()}
+        <div class="overlay-card handoff-card">
+          <h2 data-testid="handoff-name">${esc(p.name)} (${p.id}) กำลังคิด…</h2>
+          <div id="thinking" data-testid="thinking">🤖 บอท (${kind}) กำลังเลือก…</div>
+          ${result}
+          ${this.viewPresentBar()}
+        </div>
       </div>`;
     }
     return `<div id="screen-handoff">
-      <h2 data-testid="handoff-name">ส่งเครื่องให้ ${esc(p.name)} (${p.id})</h2>
-      <p>อย่าให้คนอื่นเห็นมือ/แทงลับของคุณ</p>
-      ${result}
-      ${this.viewPresentBar()}
-      <button data-testid="handoff-confirm" id="handoff-confirm">ฉันคือ ${esc(p.name)} — เริ่มเทิร์น</button>
+      <div class="overlay-card handoff-card">
+        <h2 data-testid="handoff-name">ส่งเครื่องให้ ${esc(p.name)} (${p.id})</h2>
+        <p class="note-line">🙈 อย่าให้คนอื่นเห็นมือ/แทงลับของคุณ</p>
+        ${result}
+        <div class="handoff-actions">
+          <button data-testid="handoff-confirm" id="handoff-confirm" class="primary">ฉันคือ ${esc(p.name)} — เริ่มเทิร์น</button>
+        </div>
+        ${this.viewPresentBar()}
+      </div>
     </div>`;
   }
 
@@ -389,16 +465,16 @@ export class App {
     const intents = legalIntents(st, meId);
 
     const rows = standings(st).map((r) =>
-      `<tr><td>${camelName(r.camel)}</td><td>${r.pos > 16 ? 'เข้าเส้น!' : r.pos < 1 ? 'หลังจุดเริ่ม' : r.pos}</td><td>${r.height}</td></tr>`,
+      `<tr><td>${swatch(r.camel)}${camelName(r.camel)}</td><td>${r.pos > 16 ? 'เข้าเส้น!' : r.pos < 1 ? 'หลังจุดเริ่ม' : r.pos}</td><td>${r.height}</td></tr>`,
     ).join('');
 
     let board = '';
     for (let pos = 1; pos <= 16; pos++) {
       const stack = v.stacks[String(pos)] ?? [];
       const tileOwner = v.players.find((p) => p.tile.location.kind === 'board' && p.tile.location.position === pos);
-      board += `<div class="space" data-pos="${pos}"><b>${pos}</b> ` +
-        `${stack.map((c) => `<span class="camel" data-camel="${c}">${c}</span>`).join(' ')}` +
-        (tileOwner ? ` <span class="tile" data-tile="${tileOwner.id}">${tileOwner.tile.side === 'CHEER' ? '+1' : '−1'}(${tileOwner.id})</span>` : '') +
+      board += `<div class="space" data-pos="${pos}"><b>${pos}</b>` +
+        stack.map((c) => `<span class="camel" data-camel="${c}">${CAMEL_TH[c] ?? c}</span>`).join('') +
+        (tileOwner ? `<span class="tile" data-tile="${tileOwner.id}">${tileOwner.tile.side === 'CHEER' ? '+1' : '−1'}(${tileOwner.id})</span>` : '') +
         `</div>`;
     }
     const behind = Object.keys(v.stacks).filter((k) => Number(k) < 1)
@@ -407,11 +483,13 @@ export class App {
       .map((k) => `@${k}:[${v.stacks[k]!.join(',')}]`).join(' ') || '—';
 
     const dice = v.revealed.map((d) =>
-      d.kind === 'GREY' ? `เทา${d.pips}${d.greyColor === 'WHITE' ? 'ขาว' : 'ดำ'}` : `${d.color}${d.pips}`,
-    ).join(' ') || '—';
+      d.kind === 'GREY'
+        ? `<span class="die-chip">🎲 เทา <b>${d.pips}</b> → ${d.greyColor === 'WHITE' ? 'ขาว' : 'ดำ'}</span>`
+        : `<span class="die-chip">${swatch(String(d.color))}${camelName(String(d.color))} <b>${d.pips}</b></span>`,
+    ).join('') || '<span class="muted">ยังไม่มีลูกเต๋าออก</span>';
     const piles = (Object.keys(v.legBetPiles) as RacingColor[]).map((c) =>
-      `<span>${c}:[${v.legBetPiles[c].join(',') || 'หมด'}]</span>`,
-    ).join(' ');
+      `<span class="pile" title="${camelName(c)}">${swatch(c)}${CAMEL_TH[c] ?? c} <b>${v.legBetPiles[c].join(',') || 'หมด'}</b></span>`,
+    ).join('');
 
     const myOverall = me.overall.map((b) => `${b.category}:${camelName(b.camel)}`).join(', ') || '—';
     const othersOverall = v.players.filter((p) => p.id !== me.id)
@@ -426,13 +504,13 @@ export class App {
     const has = (t: Intent['type']): boolean => intents.some((i) => i.type === t);
     let actions = '';
     if (has('ROLL')) {
-      actions += `<button data-testid="action-ROLL" data-act="ROLL">🎲 ทอย (ตั๋วเหลือ ${st.pyramidTicketsLeft})</button>`;
+      actions += `<button data-testid="action-ROLL" data-act="ROLL" class="primary big">🎲 ทอยลูกเต๋า <small>(ตั๋วเหลือ ${st.pyramidTicketsLeft})</small></button>`;
     }
     const legTargets = [...new Set(intents.filter((i) => i.type === 'TAKE_LEG_BET').map((i) => (i as { camel: RacingColor }).camel))];
     if (legTargets.length) {
-      actions += `<fieldset><legend>เต็งขา</legend>` + legTargets.map((c) => {
+      actions += `<fieldset><legend>เต็งขา — ทายอูฐที่จะนำเมื่อจบขา</legend>` + legTargets.map((c) => {
         const top = v.legBetPiles[c][0];
-        return `<button data-testid="opt-leg-${c}" data-leg="${c}">${camelName(c)} (${top})</button>`;
+        return `<button data-testid="opt-leg-${c}" data-leg="${c}" title="${camelName(c)}">${swatch(c)}${CAMEL_TH[c] ?? c} <b>(${top})</b></button>`;
       }).join('') + `</fieldset>`;
     }
     if (has('PLACE_TILE') || has('MOVE_TILE')) {
@@ -440,19 +518,19 @@ export class App {
       const spaces = [...new Set(intents
         .filter((i) => i.type === 'PLACE_TILE' || i.type === 'MOVE_TILE')
         .map((i) => (i as { position: number }).position))].sort((a, b) => a - b);
-      actions += `<fieldset><legend>${isMove ? 'ย้าย tile' : 'วาง tile'}</legend>
+      actions += `<fieldset><legend>${isMove ? 'ย้ายไทล์' : 'วางไทล์'} (เชียร์ +1 / โห่ −1)</legend>
         <button data-testid="arm-tile" data-arm="tile">🎯 เลือกช่องใน 3D</button>
         <button data-testid="side-CHEER" data-side="CHEER"${this.tileSide === 'CHEER' ? ' disabled' : ''}>เชียร์ +1</button>
         <button data-testid="side-BOO" data-side="BOO"${this.tileSide === 'BOO' ? ' disabled' : ''}>โห่ −1</button>
-        <div>${spaces.map((p) => `<button data-testid="opt-tile-${p}" data-tilepos="${p}">@${p}</button>`).join(' ')}</div>
+        <div class="pos-grid">${spaces.map((p) => `<button data-testid="opt-tile-${p}" data-tilepos="${p}">ช่อง ${p}</button>`).join('')}</div>
       </fieldset>`;
     }
     if (me.hand.length) {
-      actions += `<fieldset><legend>แทงรวม (ในมือ: ${me.hand.map(camelName).join(', ')})</legend>
+      actions += `<fieldset><legend>แทงรวม — ทายผู้ชนะ/ที่โหล่ของทั้งเกม</legend>
         <button data-testid="arm-overall" data-arm="overall">🎯 เลือกอูฐใน 3D</button>
         <button data-testid="cat-WINNER" data-cat="WINNER"${this.overallCat === 'WINNER' ? ' disabled' : ''}>ผู้ชนะ</button>
         <button data-testid="cat-LOSER" data-cat="LOSER"${this.overallCat === 'LOSER' ? ' disabled' : ''}>ที่โหล่</button>
-        <div>${me.hand.map((c) => `<button data-testid="opt-all-${this.overallCat}-${c}" data-all="${c}">${camelName(c)}</button>`).join(' ')}</div>
+        <div class="pos-grid">${me.hand.map((c) => `<button data-testid="opt-all-${this.overallCat}-${c}" data-all="${c}" title="${camelName(c)}">${swatch(c)}${CAMEL_TH[c] ?? c}</button>`).join('')}</div>
       </fieldset>`;
     }
     const parts = intents.filter((i) => i.type === 'ENTER_PARTNERSHIP');
@@ -463,6 +541,12 @@ export class App {
         return `<button data-testid="opt-part-${t}" data-part="${t}">จับคู่ ${esc(tp.name)}</button>`;
       }).join('') + `</fieldset>`;
     }
+
+    const turnHint = this.table?.presenting
+      ? 'กำลังเล่นแอนิเมชัน… (กด “ข้าม ⏩” ได้ที่แถบด้านบน)'
+      : has('ROLL')
+        ? 'ตาคุณ — แตะพีระมิดกลางโต๊ะ หรือกดปุ่ม “ทอยลูกเต๋า” เพื่อเริ่มตานี้'
+        : 'เลือกการกระทำจากด้านล่าง หรือแตะชิ้นส่วนบนโต๊ะ 3D';
 
     const debug = (import.meta as unknown as { env: { DEV: boolean } }).env.DEV ? `
       <details id="debug"><summary>debug (dev only, masked view)</summary><pre>${esc(JSON.stringify({
@@ -475,35 +559,83 @@ export class App {
       <details><summary>player view (${me.id})</summary><pre>${esc(JSON.stringify(v))}</pre></details>
       <details><summary>3D table</summary><pre id="debug-3d">${esc(this.tableDebug())}</pre></details></details>` : '';
 
+    const phaseTh = st.phase === 'PLAYER_TURN'
+      ? (this.table?.presenting ? 'กำลังเล่นแอนิเมชัน…' : 'ตาคุณเลือกการกระทำ')
+      : st.phase;
+    // Contextual hint derived from the LEGAL intents (never invents options).
+    // `has` is declared with the action groups below; compute after them.
+
     return `<div id="screen-turn" data-active-player="${me.id}">
-      <h2 id="banner-active" data-testid="banner-active" role="status">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
-      <div>phase: <span id="phase">${st.phase}</span> | seed ${st.seed}</div>
-      ${s.rejected ? `<div id="toast-error" data-testid="toast-error">ปฏิเสธ: ${esc(s.rejected)}</div>` : ''}
-      <div class="cols">
-        <div><h3>อันดับ (rank)</h3><table id="standings"><tr><th>อูฐ</th><th>ช่อง</th><th>ชั้น</th></tr>${rows}</table></div>
-        <div><h3>กระดาน</h3><div id="board">${board}</div>
-          <div>หลังจุดเริ่ม: <span id="tray-behind">${esc(behind)}</span></div>
-          <div>เข้าเส้น: <span id="tray-finished">${esc(finished)}</span></div></div>
-        <div><h3>ลูกเต๋า/ตั๋ว</h3>
-          <div>ออกแล้ว: <span id="revealed-dice">${esc(dice)}</span></div>
-          <div>ตั๋วพีระมิดเหลือ: <span id="tickets-left">${st.pyramidTicketsLeft}</span></div>
-          <div id="leg-piles">กองเต็ง: ${piles}</div></div>
-        <div><h3>ของฉัน</h3>
-          <div>เงิน: <span id="my-money">${me.money}</span> | ตั๋วพีระมิด: <span id="my-tickets">${me.tickets}</span></div>
-          <div>เต็งขา: <span id="my-legbets">${me.legBets.map((b) => `${camelName(b.camel)}(${b.value})`).join(', ') || '—'}</span></div>
-          <div id="hand" data-owner="${me.id}">มือ: ${me.hand.map(camelName).join(', ') || 'หมด'}</div>
-          <div>แทงรวมของฉัน: <span id="my-overall" data-owner="${me.id}">${esc(myOverall)}</span></div>
-          <div>คนอื่น: <span id="others-overall">${othersOverall || '—'}</span></div>
-          ${me.partnerId ? `<div>คู่: ${me.partnerId}</div>` : ''}
+      <header class="tb">
+        <div class="tb-brand">🐫 <b>Camel Up</b></div>
+        <h2 id="banner-active" class="tb-banner" data-testid="banner-active" role="status">ตาของ ${esc(me.name)} (${me.id}) — ขาที่ ${st.leg}</h2>
+        <div class="tb-chips">
+          <span class="chip" id="phase">${esc(phaseTh)}</span>
+          <span class="chip">ซีด ${st.seed}</span>
         </div>
-      </div>
-      <h3>Actions (ถูกกฎหมายเท่านั้น)</h3><div id="actions">${actions}</div>
-      ${this.viewPresentBar()}
-      ${this.viewConfirmBar()}
-      <button data-testid="pass-device" id="pass-device">ส่งเครื่อง (พักจอ)</button>
-      <button data-testid="abandon-game" id="abandon-game">เลิกเกมนี้</button>
-      <h3>Feed</h3><div id="feed" aria-live="polite">${feed}</div>
-      ${debug}
+        <div class="tb-controls">
+          <button data-testid="help-btn" id="help-btn" class="ghost">🎓 วิธีเล่น</button>
+          ${this.viewPresentBar()}
+        </div>
+      </header>
+
+      ${s.rejected ? `<div id="toast-error" data-testid="toast-error">⚠ ปฏิเสธ: ${esc(s.rejected)}</div>` : ''}
+
+      <aside class="rail rail-left">
+        <section class="card">
+          <h3>🏆 อันดับอูฐ</h3>
+          <table id="standings"><tr><th>อูฐ</th><th>ช่อง</th><th>ชั้น</th></tr>${rows}</table>
+        </section>
+        <section class="card">
+          <h3>🎲 ลูกเต๋า / ตั๋วพีระมิด</h3>
+          <div class="dice-line" id="revealed-dice">${dice}</div>
+          <div class="line">ตั๋วพีระมิดเหลือ: <b id="tickets-left">${st.pyramidTicketsLeft}</b></div>
+        </section>
+        <section class="card">
+          <h3>🎟️ กองเต็งขา</h3>
+          <div id="leg-piles" class="piles">${piles}</div>
+        </section>
+        <section class="card">
+          <h3>🗺️ กระดาน</h3>
+          <div id="board">${board}</div>
+          <div class="trays">
+            <div>หลังจุดเริ่ม: <span id="tray-behind">${esc(behind)}</span></div>
+            <div>เข้าเส้น: <span id="tray-finished">${esc(finished)}</span></div>
+          </div>
+        </section>
+        ${debug}
+      </aside>
+
+      <aside class="rail rail-right">
+        <section class="card card-me">
+          <h3>👤 ของฉัน <span class="who">${esc(me.name)} (${me.id})</span></h3>
+          <div class="stat-row">
+            <div class="stat"><span class="stat-label">💰 เงิน</span><b id="my-money">${me.money}</b></div>
+            <div class="stat"><span class="stat-label">🎫 ตั๋วพีระมิด</span><b id="my-tickets">${me.tickets}</b></div>
+          </div>
+          <div class="line">เต็งขา: <span id="my-legbets">${me.legBets.map((b) => `${camelName(b.camel)}(${b.value})`).join(', ') || '—'}</span></div>
+          <div id="hand" data-owner="${me.id}" class="line hand">มือ: ${me.hand.map(camelName).join(', ') || 'หมด'}</div>
+          <div class="line">แทงรวมของฉัน: <span id="my-overall" data-owner="${me.id}">${esc(myOverall)}</span></div>
+          <div class="line muted">คนอื่น: <span id="others-overall">${othersOverall || '—'}</span></div>
+          ${me.partnerId ? `<div class="line">คู่ของฉัน: <b>${me.partnerId}</b></div>` : ''}
+        </section>
+        <section class="card card-actions">
+          <h3>🎯 ลงมือทำ</h3>
+          <div id="turn-hint" class="turn-hint">${esc(turnHint)}</div>
+          ${this.viewConfirmBar()}
+          <div id="actions">${actions}</div>
+        </section>
+        <div class="side-buttons">
+          <button data-testid="pass-device" id="pass-device" class="ghost">📱 ส่งเครื่อง (พักจอ)</button>
+          <button data-testid="abandon-game" id="abandon-game" class="ghost danger">↩ เลิกเกมนี้</button>
+        </div>
+      </aside>
+
+      <footer class="bottom">
+        <div class="feed-head">📜 เหตุการณ์ล่าสุด</div>
+        <div id="feed" aria-live="polite">${feed}</div>
+      </footer>
+      ${this.tutorialOpen ? this.viewTutorialOverlay() : ''}
     </div>`;
   }
 
@@ -609,15 +741,19 @@ export class App {
     const table = [...st.players].sort((a, b) => b.money - a.money)
       .map((p) => `<tr><td>${esc(p.name)} (${p.id})</td><td>${p.money}</td><td>${st.winners!.includes(p.id) ? '🏆' : ''}</td></tr>`).join('');
     return `<div id="screen-gameover">
-      <h2>จบเกม! ชนะ: <span id="winners">${st.winners!.map((w) => {
-        const p = st.players.find((x) => x.id === w)!;
-        return esc(p.name);
-      }).join(', ')}</span></h2>
-      <div>อันดับอูฐ: ${st.ranking!.map(camelName).join(' &gt; ')}</div>
-      <table id="final-table"><tr><th>ผู้เล่น</th><th>เงิน</th><th></th></tr>${table}</table>
-      ${this.viewPresentBar()}</table>
-      <button data-testid="rematch" id="rematch">รีแมตช์ (ทีมเดิม seed ใหม่)</button>
-      <button data-testid="back-setup" id="back-setup">ตั้งค่าใหม่</button>
+      <div class="overlay-card gameover-card">
+        <h2>🏁 จบเกม! ชนะ: <span id="winners">${st.winners!.map((w) => {
+          const p = st.players.find((x) => x.id === w)!;
+          return esc(p.name);
+        }).join(', ')}</span></h2>
+        <div class="line">อันดับอูฐ: ${st.ranking!.map(camelName).join(' &gt; ')}</div>
+        <table id="final-table"><tr><th>ผู้เล่น</th><th>เงิน</th><th></th></tr>${table}</table>
+        ${this.viewPresentBar()}
+        <div class="handoff-actions">
+          <button data-testid="rematch" id="rematch" class="primary">🔁 รีแมตช์ (ทีมเดิม seed ใหม่)</button>
+          <button data-testid="back-setup" id="back-setup" class="ghost">⚙ ตั้งค่าใหม่</button>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -650,6 +786,14 @@ export class App {
         this.draft.kinds[Number((el as HTMLElement).dataset.kind)] = (el as HTMLSelectElement).value as SeatKind;
       };
     });
+    const quickSolo = q('#quick-solo');
+    if (quickSolo) {
+      quickSolo.onclick = () => {
+        const seedRaw = (q('#setup-seed') as HTMLInputElement | null)?.value ?? '';
+        const seed = /^-?\d+$/.test(seedRaw.trim()) ? Number(seedRaw) : randomSeed();
+        this.start(3, ['คุณ', 'บอท 1', 'บอท 2'], seed, ['human', 'normal', 'normal']);
+      };
+    }
     const start = q('#start-game');
     if (start) {
       start.onclick = () => {
@@ -662,6 +806,12 @@ export class App {
         this.start(this.draft.count, names, seed, kinds);
       };
     }
+    const help = q('#help-btn');
+    if (help) help.onclick = () => { this.tutorialOpen = true; this.render(); };
+    const tutSkip = q('#tutorial-skip');
+    if (tutSkip) tutSkip.onclick = () => { this.tutorialOpen = false; this.markTutorialSeen(); this.render(); };
+    const tutClose = q('#tutorial-close');
+    if (tutClose) tutClose.onclick = () => { this.tutorialOpen = false; this.markTutorialSeen(); this.render(); };
     const hc = q('#handoff-confirm');
     if (hc && this.session) hc.onclick = () => { confirmHandoff(this.session!); this.render(); };
     const pd = q('#pass-device');

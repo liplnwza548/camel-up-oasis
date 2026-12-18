@@ -13,6 +13,17 @@ export function mat(color: string): THREE.MeshStandardMaterial {
   return m;
 }
 
+/** Toy finish (Phase 10 art pass): smooth painted wood/plastic — soft sheen. */
+export function toyMat(color: string): THREE.MeshStandardMaterial {
+  const key = `toy:${color}`;
+  let m = cache.get(key) as THREE.MeshStandardMaterial | undefined;
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.46, metalness: 0.04 });
+    cache.set(key, m);
+  }
+  return m;
+}
+
 /** Coin metal (shared): warm gold, low roughness — reads as metal, costs nothing. */
 export function coinMat(): THREE.MeshStandardMaterial {
   let m = cache.get('__coin') as THREE.MeshStandardMaterial | undefined;
@@ -24,8 +35,8 @@ export function coinMat(): THREE.MeshStandardMaterial {
 }
 
 export const CAMEL_COLORS: Record<string, string> = {
-  RED: '#c0392b', YELLOW: '#e6c619', GREEN: '#27ae60', BLUE: '#2471a3',
-  PURPLE: '#7d3c98', BLACK: '#2b2b2b', WHITE: '#e8e4da',
+  RED: '#d34a3c', YELLOW: '#f0c62e', GREEN: '#2fae66', BLUE: '#2f7fb8',
+  PURPLE: '#8e4bb0', BLACK: '#2b2b2b', WHITE: '#efeadf',
 };
 
 /** Checkered flag texture (original, canvas-drawn) for the finish arch. */

@@ -1,0 +1,25 @@
+{
+  "bytes": {
+    "sfx-pyramid-shake": 19486,
+    "sfx-die-rattle": 16557,
+    "sfx-die-land": 8882,
+    "sfx-die-pop": 8513,
+    "sfx-die-bounce": 13638,
+    "sfx-camel-step": 8883,
+    "sfx-stack-land": 9632,
+    "sfx-tile-place": 8512,
+    "sfx-tile-cheer": 22357,
+    "sfx-tile-boo": 22355,
+    "sfx-coin": 8515,
+    "sfx-card-slide": 9242,
+    "sfx-leg-bet": 8881,
+    "sfx-leg-end": 20796,
+    "sfx-victory": 24250,
+    "sfx-crazy-twist": 23321,
+    "sfx-ui-click": 8508,
+    "sfx-ui-tab": 8506,
+    "bgm-oasis": 592074,
+    "amb-oasis": 385065
+  },
+  "total": 1227973
+}
