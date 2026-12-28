@@ -47,7 +47,7 @@ const WHEEL_ZOOM_SPEED = 0.015;
 const DAMPING_RATE = 9;
 const DEFAULT_LANDSCAPE_DISTANCE = 35;
 const DEFAULT_LANDSCAPE_PITCH = 0.86;
-const DEFAULT_PORTRAIT_PITCH = 0.88;
+const DEFAULT_PORTRAIT_PITCH = 0.94;
 const ASPECT_RESET_THRESHOLD = 0.08;
 
 function clamp(value: number, min: number, max: number): number {
@@ -114,7 +114,7 @@ export class CameraRig {
 
     const nextDefaultDistance = clamp(
       mode === 'portrait'
-        ? Math.max(27, 19.5 / Math.max(0.42, aspect))
+        ? Math.max(31, 20.6 / Math.max(0.42, aspect))
         : DEFAULT_LANDSCAPE_DISTANCE,
       MIN_DISTANCE,
       MAX_DISTANCE,

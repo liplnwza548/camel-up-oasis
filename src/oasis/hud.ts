@@ -168,6 +168,7 @@ export interface HudCallbacks {
   onCopyInvite: (url: string) => void;
   onCameraPreset?: (preset: CameraPreset) => void;
   onCameraReset?: () => void;
+  onCameraZoom?: (factor: number) => void;
   onToggleAutoFollow?: () => void;
   onRematch?: () => void;
   onCloseInspector?: () => void;
@@ -190,7 +191,7 @@ const THAI_COLOR: Record<CamelColor, string> = {
 };
 const DIE_HEX: Record<CamelColor | 'GREY', string> = {
   RED: '#C8372D',
-  YELLOW: '#E5AA28',
+  YELLOW: '#F4B81A',
   GREEN: '#2F8B49',
   BLUE: '#2269A8',
   PURPLE: '#7E3C9E',
@@ -307,6 +308,11 @@ export class OasisHud {
   private pickedCamel: RacingColor | null = null;
   private pickedTimer: number | null = null;
   private emoteOpen = false;
+  private cameraMobileOpen = false;
+  private camHintDismissed = (() => {
+    try { return typeof window !== 'undefined' && window.localStorage.getItem('camelup_oasis_cam_hint_v8') === '1'; }
+    catch { return true; }
+  })();
   private emoteCooldownUntil = 0;
 
   private audioState: HudAudioState = { muted: false, sfxVol: 0.72, bgmVol: 0.42, haptics: true };
@@ -687,6 +693,16 @@ export class OasisHud {
         this.cb.onCameraReset?.();
       } else if (act === 'cam-follow') {
         this.cb.onToggleAutoFollow?.();
+      } else if (act === 'cam-zoom') {
+        const dir = el.dataset.dir;
+        this.cb.onCameraZoom?.(dir === 'in' ? 0.84 : 1.19);
+      } else if (act === 'cam-toggle') {
+        this.cameraMobileOpen = !this.cameraMobileOpen;
+        if (this.vm) this.renderCamera(this.vm);
+      } else if (act === 'dismiss-cam-hint') {
+        this.camHintDismissed = true;
+        try { window.localStorage.setItem('camelup_oasis_cam_hint_v8', '1'); } catch { /* ignore */ }
+        if (this.vm) this.renderCamera(this.vm);
       } else if (act === 'close-inspector') {
         this.cb.onCloseInspector?.();
       } else if (act === 'inspector-focus') {
@@ -1416,13 +1432,22 @@ export class OasisHud {
 
     const preset: CameraPreset = vm.camera?.preset ?? 'overview';
     const autoFollow = vm.camera?.autoFollow ?? true;
-    this.setHtml(this.cameraEl, `<div class="oasis-camera-pill">
-      <button type="button" class="oasis-cam-btn${preset === 'overview' ? ' is-active' : ''}" data-action="cam-preset" data-preset="overview" data-testid="cam-overview" aria-pressed="${preset === 'overview'}" title="มุมมองรวม" aria-label="มุมมองรวม">🎯</button>
-      <button type="button" class="oasis-cam-btn${preset === 'topdown' ? ' is-active' : ''}" data-action="cam-preset" data-preset="topdown" data-testid="cam-topdown" aria-pressed="${preset === 'topdown'}" title="มุมมองด้านบน" aria-label="มุมมองด้านบน">🗺️</button>
-      <button type="button" class="oasis-cam-btn${preset === 'cinematic' ? ' is-active' : ''}" data-action="cam-preset" data-preset="cinematic" data-testid="cam-cinematic" aria-pressed="${preset === 'cinematic'}" title="มุมมองใกล้" aria-label="มุมมองใกล้">🎬</button>
-      <span class="oasis-cam-divider" aria-hidden="true"></span>
-      <button type="button" class="oasis-cam-btn" data-action="cam-reset" data-testid="cam-reset" title="รีเซ็ตมุมกล้อง" aria-label="รีเซ็ตมุมกล้อง">↺</button>
-      <button type="button" class="oasis-cam-btn is-follow${autoFollow ? ' is-active' : ''}" data-action="cam-follow" data-testid="cam-follow" aria-pressed="${autoFollow}" title="${autoFollow ? 'ปิดกล้องตามอูฐอัตโนมัติ' : 'เปิดกล้องตามอูฐอัตโนมัติ'}" aria-label="กล้องตามอูฐอัตโนมัติ">🎥</button>
+    const hintHtml = !this.camHintDismissed
+      ? `<button type="button" class="oasis-cam-hint" data-action="dismiss-cam-hint" data-testid="cam-gesture-hint" title="แตะเพื่อซ่อนคำแนะนำ">ลากหมุน · ซูม/เลื่อน · แตะ 2 ครั้งโฟกัส</button>`
+      : '';
+    this.setHtml(this.cameraEl, `${hintHtml}<div class="oasis-camera-pill${this.cameraMobileOpen ? ' is-mobile-open' : ''}">
+      <button type="button" class="oasis-cam-btn oasis-cam-mobile-toggle" data-action="cam-toggle" data-testid="cam-mobile-toggle" aria-expanded="${this.cameraMobileOpen}" title="มุมกล้อง" aria-label="มุมกล้อง">${UI_ICONS.camToggle}</button>
+      <div class="oasis-cam-group">
+        <button type="button" class="oasis-cam-btn${preset === 'overview' ? ' is-active' : ''}" data-action="cam-preset" data-preset="overview" data-testid="cam-overview" aria-pressed="${preset === 'overview'}" title="มุมมองรวม" aria-label="มุมมองรวม">${UI_ICONS.camOverview}</button>
+        <button type="button" class="oasis-cam-btn${preset === 'topdown' ? ' is-active' : ''}" data-action="cam-preset" data-preset="topdown" data-testid="cam-topdown" aria-pressed="${preset === 'topdown'}" title="มุมมองด้านบน" aria-label="มุมมองด้านบน">${UI_ICONS.camTopdown}</button>
+        <button type="button" class="oasis-cam-btn${preset === 'cinematic' ? ' is-active' : ''}" data-action="cam-preset" data-preset="cinematic" data-testid="cam-cinematic" aria-pressed="${preset === 'cinematic'}" title="มุมมองใกล้" aria-label="มุมมองใกล้">${UI_ICONS.camCinematic}</button>
+        <span class="oasis-cam-divider" aria-hidden="true"></span>
+        <button type="button" class="oasis-cam-btn" data-action="cam-zoom" data-dir="in" data-testid="cam-zoom-in" title="ซูมเข้า" aria-label="ซูมเข้า">${UI_ICONS.zoomIn}</button>
+        <button type="button" class="oasis-cam-btn" data-action="cam-zoom" data-dir="out" data-testid="cam-zoom-out" title="ซูมออก" aria-label="ซูมออก">${UI_ICONS.zoomOut}</button>
+        <span class="oasis-cam-divider" aria-hidden="true"></span>
+        <button type="button" class="oasis-cam-btn" data-action="cam-reset" data-testid="cam-reset" title="รีเซ็ตมุมกล้อง" aria-label="รีเซ็ตมุมกล้อง">${UI_ICONS.camReset}</button>
+        <button type="button" class="oasis-cam-btn is-follow${autoFollow ? ' is-active' : ''}" data-action="cam-follow" data-testid="cam-follow" aria-pressed="${autoFollow}" title="${autoFollow ? 'ปิดกล้องตามอูฐอัตโนมัติ' : 'เปิดกล้องตามอูฐอัตโนมัติ'}" aria-label="กล้องตามอูฐอัตโนมัติ">${UI_ICONS.camFollow}</button>
+      </div>
     </div>`);
   }
 
@@ -1495,7 +1520,7 @@ export class OasisHud {
           </div>
         </div>
         <div class="oasis-insp-actions">
-          <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">🎯 โฟกัส</button>
+          <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">${UI_ICONS.focusTarget}<span>โฟกัส</span></button>
           ${betBtn}
         </div>
       </div>`);
@@ -1529,7 +1554,7 @@ export class OasisHud {
         </div>
       </div>
       <div class="oasis-insp-actions">
-        <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">🎯 โฟกัส</button>
+        <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">${UI_ICONS.focusTarget}<span>โฟกัส</span></button>
       </div>
     </div>`);
   }
@@ -1556,7 +1581,7 @@ export class OasisHud {
         <div class="oasis-party-sheet-label">ส่งอารมณ์</div>
         <div class="oasis-party-sheet-emotes" data-testid="emote-bar">${emotesHtml}</div>
       </div>
-      <button type="button" class="oasis-party-fab${this.emoteOpen ? ' is-open' : ''}" data-action="emote-toggle" data-testid="oasis-party-fab" aria-expanded="${this.emoteOpen}" aria-label="ปาของและส่งอารมณ์">${this.emoteOpen ? '✕' : '🎉'}</button>`);
+      <button type="button" class="oasis-party-fab${this.emoteOpen ? ' is-open' : ''}" data-action="emote-toggle" data-testid="oasis-party-fab" aria-expanded="${this.emoteOpen}" aria-label="ปาของและส่งอารมณ์">${this.emoteOpen ? UI_ICONS.close : UI_ICONS.partySpark}</button>`);
   }
 
   private renderSettings(): void {

@@ -538,13 +538,20 @@ export class OasisAudio {
     this.playCamelStep(Math.round(progress));
   }
 
-  public playStackLand(): void {
+  public playStackLand(stackHeight = 1): void {
+    const h = Math.max(1, Math.min(7, Math.trunc(stackHeight)));
+    const pitchBoost = 1 + (h - 1) * 0.035;
     this.playAsset('sfx-stack-land', () => {
-      this.t(155, 64, 0.14, 'triangle', 0.38);
+      this.t(155 * pitchBoost, 64, 0.14, 'triangle', 0.38);
       this.t(523.25, 523.25, 0.22, 'sine', 0.20, 0.025);
       this.t(659.25, 659.25, 0.24, 'sine', 0.17, 0.055);
       this.t(783.99, 783.99, 0.26, 'sine', 0.12, 0.085);
-    }, { rate: this.varied(1, 0.03) });
+    }, { rate: this.varied(pitchBoost, 0.025) });
+    if (h >= 2) {
+      // Tactile wooden piece-on-piece double-clack when camels stack
+      this.n(0.032, 1650 + h * 180, 2.6, 0.22, 0.015);
+      this.t(290 + h * 38, 115, 0.065, 'triangle', 0.24, 0.015);
+    }
   }
 
   public playLegBet(): void {

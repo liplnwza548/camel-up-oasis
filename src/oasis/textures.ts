@@ -3,7 +3,7 @@ import type { CamelColor, Side } from '../sim/index.js';
 
 export const CAMEL_HEX_COLORS: Record<CamelColor, string> = {
   RED: '#C8372D',
-  YELLOW: '#E5AA28',
+  YELLOW: '#F4B81A',
   GREEN: '#2F8B49',
   BLUE: '#2269A8',
   PURPLE: '#7E3C9E',
@@ -394,14 +394,14 @@ export function makeDesertSandTexture(): THREE.CanvasTexture {
       const wave = Math.sin((x / size) * Math.PI * 2 + i * 0.55) * 14 + Math.sin((x / size) * Math.PI * 6 - i * 0.35) * 4;
       if (x === 0) ctx.moveTo(x, baseY + wave); else ctx.lineTo(x, baseY + wave);
     }
-    ctx.strokeStyle = 'rgba(255, 242, 208, 0.19)'; ctx.lineWidth = bandH * 0.42; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 244, 216, 0.09)'; ctx.lineWidth = bandH * 0.44; ctx.stroke();
 
     ctx.beginPath();
     for (let x = 0; x <= size; x += 16) {
       const wave = Math.sin((x / size) * Math.PI * 2 + i * 0.55) * 14 + Math.sin((x / size) * Math.PI * 6 - i * 0.35) * 4;
       if (x === 0) ctx.moveTo(x, baseY + bandH * 0.48 + wave); else ctx.lineTo(x, baseY + bandH * 0.48 + wave);
     }
-    ctx.strokeStyle = 'rgba(186, 132, 66, 0.13)'; ctx.lineWidth = bandH * 0.36; ctx.stroke();
+    ctx.strokeStyle = 'rgba(176, 126, 68, 0.065)'; ctx.lineWidth = bandH * 0.38; ctx.stroke();
   }
 
   for (let i = 0; i < 8000; i += 1) {
@@ -410,7 +410,7 @@ export function makeDesertSandTexture(): THREE.CanvasTexture {
     ctx.fillRect(rand() * size, rand() * size, 1.8, 1.8);
   }
   const tex = finalizeTexture(canvas, true, 8);
-  tex.repeat.set(9, 9);
+  tex.repeat.set(6, 6);
   return tex;
 }
 
@@ -689,4 +689,18 @@ export function makeSpectatorTileTexture(side: Side, ownerInitial: string): THRE
   c.fillText((ownerInitial || 'ค').slice(0, 2), size / 2, 197);
 
   return finalizeTexture(canvas, false, 8);
+}
+
+export function makeContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const cx = size / 2;
+  const grad = ctx.createRadialGradient(cx, cx, size * 0.06, cx, cx, size * 0.48);
+  grad.addColorStop(0, 'rgba(46, 24, 8, 0.62)');
+  grad.addColorStop(0.45, 'rgba(54, 29, 11, 0.32)');
+  grad.addColorStop(0.78, 'rgba(58, 32, 12, 0.09)');
+  grad.addColorStop(1, 'rgba(58, 32, 12, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return finalizeTexture(canvas, false, 4);
 }

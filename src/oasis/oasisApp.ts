@@ -231,6 +231,10 @@ export class OasisApp {
         this.audio.playUiClick();
         this.scene.resetCamera();
       },
+      onCameraZoom: (factor) => {
+        this.audio.playUiClick();
+        this.scene.zoomCamera(factor);
+      },
       onToggleAutoFollow: () => {
         this.audio.playUiClick();
         this.scene.setAutoFollow(!this.cameraState.autoFollow);

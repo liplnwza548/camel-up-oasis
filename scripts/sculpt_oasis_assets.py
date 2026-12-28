@@ -875,6 +875,317 @@ def build_tent(out_dir):
     return out_path, stats
 
 
+def build_spectator(out_dir):
+    """
+    Chibi stylized desert spectator split into 5 clean sub-meshes so Three.js
+    can batch-render with InstancedMesh + per-instance robe/turban colors and
+    animated cheering arms without skeletal skinning overhead.
+    Sub-meshes: SpectatorRobe, SpectatorHead, SpectatorEyes, SpectatorTurban, SpectatorArms.
+    Blender forward = -Y -> glTF Y-up forward = +Z.
+    """
+    clear_scene()
+    objs = []
+
+    mat_robe = make_material("SpectatorRobeMat", (0.92, 0.92, 0.92), roughness=0.76)
+    mat_head = make_material("SpectatorHeadMat", (0.86, 0.66, 0.50), roughness=0.66)
+    mat_dark = make_material("SpectatorDarkMat", (0.12, 0.07, 0.04), roughness=0.35)
+    mat_turban = make_material("SpectatorTurbanMat", (0.95, 0.95, 0.95), roughness=0.72)
+    mat_arms = make_material("SpectatorArmsMat", (0.92, 0.92, 0.92), roughness=0.74)
+
+    # 1. Robe (flared djellaba body + waist sash + rounded shoulder capelet)
+    bm_robe = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_robe, cap_ends=True, cap_tris=False, segments=10,
+        radius1=0.195, radius2=0.112, depth=0.45
+    )
+    bmesh.ops.translate(bm_robe, verts=bm_robe.verts, vec=(0.0, 0.0, 0.225))
+    ret_sash = bmesh.ops.create_cone(
+        bm_robe, cap_ends=True, cap_tris=False, segments=10,
+        radius1=0.162, radius2=0.150, depth=0.068
+    )
+    bmesh.ops.translate(bm_robe, verts=ret_sash["verts"], vec=(0.0, 0.0, 0.25))
+    ret_sh = bmesh.ops.create_uvsphere(bm_robe, u_segments=10, v_segments=6, radius=0.138)
+    bmesh.ops.scale(bm_robe, vec=(1.14, 0.92, 0.52), verts=ret_sh["verts"])
+    bmesh.ops.translate(bm_robe, verts=ret_sh["verts"], vec=(0.0, 0.0, 0.425))
+
+    robe_obj = create_mesh_obj("SpectatorRobe", bm_robe, mat_robe, smooth=True, auto_smooth_deg=42.0)
+    apply_cylindrical_uvs(robe_obj, 1.0, 1.0)
+    objs.append(robe_obj)
+
+    # 2. Head + cute chibi nose pointing -Y (becomes +Z in glTF)
+    bm_head = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_head, u_segments=10, v_segments=8, radius=0.134)
+    bmesh.ops.scale(bm_head, vec=(1.02, 0.96, 1.02), verts=bm_head.verts)
+    bmesh.ops.translate(bm_head, verts=bm_head.verts, vec=(0.0, 0.0, 0.56))
+    ret_nose = bmesh.ops.create_uvsphere(bm_head, u_segments=6, v_segments=5, radius=0.022)
+    bmesh.ops.translate(bm_head, verts=ret_nose["verts"], vec=(0.0, -0.130, 0.550))
+    head_obj = create_mesh_obj("SpectatorHead", bm_head, mat_head, smooth=True)
+    apply_cylindrical_uvs(head_obj, 1.0, 1.0)
+    objs.append(head_obj)
+
+    # 3. Expressive dark-brown chibi bead eyes + black keffiyeh agal cord ring
+    bm_dark = bmesh.new()
+    for sx in (-1.0, 1.0):
+        ret_eye = bmesh.ops.create_uvsphere(bm_dark, u_segments=6, v_segments=5, radius=0.021)
+        bmesh.ops.scale(bm_dark, vec=(0.88, 0.72, 1.15), verts=ret_eye["verts"])
+        bmesh.ops.translate(bm_dark, verts=ret_eye["verts"], vec=(0.048 * sx, -0.118, 0.578))
+
+    # Agal cord ring wrapping around the turban crown (10-segment torus-like loop)
+    ring_segs = 10
+    ring_r = 0.142
+    tube_r = 0.017
+    for i in range(ring_segs):
+        a0 = (i / ring_segs) * math.tau
+        a1 = ((i + 1) / ring_segs) * math.tau
+        am = 0.5 * (a0 + a1)
+        seg_len = 2.0 * ring_r * math.sin(math.pi / ring_segs) * 1.12
+        ret_seg = bmesh.ops.create_cone(
+            bm_dark, cap_ends=True, cap_tris=False, segments=5,
+            radius1=tube_r, radius2=tube_r, depth=seg_len
+        )
+        bmesh.ops.rotate(
+            bm_dark, verts=ret_seg["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(90.0), 3, "X")
+        )
+        bmesh.ops.rotate(
+            bm_dark, verts=ret_seg["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(am, 3, "Z")
+        )
+        px = math.cos(am) * ring_r
+        py = math.sin(am) * ring_r * 1.04 + 0.012
+        pz = 0.692 - math.sin(am) * 0.022
+        bmesh.ops.translate(bm_dark, verts=ret_seg["verts"], vec=(px, py, pz))
+
+    eyes_obj = create_mesh_obj("SpectatorEyes", bm_dark, mat_dark, smooth=True)
+    apply_box_uvs(eyes_obj, 2.0)
+    objs.append(eyes_obj)
+
+    # 4. Turban / Keffiyeh wrap + tapered rounded back cloth drape
+    bm_turb = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_turb, u_segments=10, v_segments=7, radius=0.156)
+    bmesh.ops.scale(bm_turb, vec=(1.04, 1.08, 0.56), verts=bm_turb.verts)
+    bmesh.ops.rotate(
+        bm_turb, verts=bm_turb.verts,
+        cent=(0.0, 0.0, 0.0),
+        matrix=Matrix.Rotation(math.radians(10.0), 3, "X")
+    )
+    bmesh.ops.translate(bm_turb, verts=bm_turb.verts, vec=(0.0, 0.012, 0.672))
+
+    # Tapered soft-rounded keffiyeh back drape (+Y side)
+    ret_drape = bmesh.ops.create_cone(
+        bm_turb, cap_ends=True, cap_tris=False, segments=8,
+        radius1=0.145, radius2=0.105, depth=0.23
+    )
+    bmesh.ops.scale(bm_turb, vec=(1.05, 0.36, 1.0), verts=ret_drape["verts"])
+    bmesh.ops.rotate(
+        bm_turb, verts=ret_drape["verts"],
+        cent=(0.0, 0.0, 0.0),
+        matrix=Matrix.Rotation(math.radians(-16.0), 3, "X")
+    )
+    bmesh.ops.translate(bm_turb, verts=ret_drape["verts"], vec=(0.0, 0.105, 0.545))
+
+    turban_obj = create_mesh_obj("SpectatorTurban", bm_turb, mat_turban, smooth=True, auto_smooth_deg=45.0)
+    apply_box_uvs(turban_obj, 1.5)
+    objs.append(turban_obj)
+
+    # 5. Raised cheering arms + rounded mittens + mini pennant flag on right hand
+    bm_arms = bmesh.new()
+    for side in (-1.0, 1.0):
+        ret_arm = bmesh.ops.create_cone(
+            bm_arms, cap_ends=True, cap_tris=False, segments=7,
+            radius1=0.045, radius2=0.032, depth=0.25
+        )
+        bmesh.ops.rotate(
+            bm_arms, verts=ret_arm["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(34.0 * side), 3, "Y")
+        )
+        bmesh.ops.rotate(
+            bm_arms, verts=ret_arm["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(20.0), 3, "X")
+        )
+        bmesh.ops.translate(bm_arms, verts=ret_arm["verts"], vec=(0.168 * side, -0.035, 0.445))
+
+        # Rounded hand tip
+        ret_hand = bmesh.ops.create_uvsphere(bm_arms, u_segments=6, v_segments=5, radius=0.036)
+        bmesh.ops.translate(bm_arms, verts=ret_hand["verts"], vec=(0.242 * side, -0.075, 0.545))
+
+    # Mini cheering pennant stick + finial ball + triangular flag on right (-X) hand
+    ret_stick = bmesh.ops.create_cone(
+        bm_arms, cap_ends=True, cap_tris=False, segments=6,
+        radius1=0.011, radius2=0.009, depth=0.39
+    )
+    bmesh.ops.translate(bm_arms, verts=ret_stick["verts"], vec=(-0.250, -0.078, 0.655))
+
+    ret_finial = bmesh.ops.create_uvsphere(bm_arms, u_segments=6, v_segments=5, radius=0.020)
+    bmesh.ops.translate(bm_arms, verts=ret_finial["verts"], vec=(-0.250, -0.078, 0.855))
+
+    ret_flag = bmesh.ops.create_cone(
+        bm_arms, cap_ends=True, cap_tris=False, segments=3,
+        radius1=0.092, radius2=0.006, depth=0.18
+    )
+    bmesh.ops.rotate(
+        bm_arms, verts=ret_flag["verts"],
+        cent=(0.0, 0.0, 0.0),
+        matrix=Matrix.Rotation(math.radians(90.0), 3, "Y")
+    )
+    bmesh.ops.rotate(
+        bm_arms, verts=ret_flag["verts"],
+        cent=(0.0, 0.0, 0.0),
+        matrix=Matrix.Rotation(math.radians(-10.0), 3, "Z")
+    )
+    bmesh.ops.scale(bm_arms, vec=(1.0, 0.16, 0.86), verts=ret_flag["verts"])
+    bmesh.ops.translate(bm_arms, verts=ret_flag["verts"], vec=(-0.34, -0.078, 0.775))
+
+    arms_obj = create_mesh_obj("SpectatorArms", bm_arms, mat_arms, smooth=True, auto_smooth_deg=40.0)
+    apply_box_uvs(arms_obj, 2.0)
+    objs.append(arms_obj)
+
+    ground_objects(objs)
+    out_path = export_selected_glb(objs, os.path.join(out_dir, "spectator.glb"))
+    stats = measure_objects(objs)
+    return out_path, stats
+
+
+def build_grandstand(out_dir):
+    """
+    3-tier desert wooden spectator grandstand with striped peaked awning canopy,
+    flush step risers, step-aligned side railings, and hanging pennants.
+    Facing -Y in Blender (-> +Z in glTF).
+    Seat step heights in glTF Y-up: Row 0 = 0.24, Row 1 = 0.56, Row 2 = 0.88.
+    """
+    clear_scene()
+    objs = []
+
+    mat_wood = make_material("GrandstandWoodMat", (0.48, 0.28, 0.14), roughness=0.82)
+    mat_dark_wood = make_material("GrandstandFrameMat", (0.28, 0.15, 0.07), roughness=0.86)
+    mat_canopy = make_material("GrandstandCanopyMat", (0.84, 0.25, 0.18), roughness=0.76)
+    mat_trim = make_material("GrandstandTrimMat", (0.96, 0.87, 0.65), roughness=0.72)
+
+    width = 3.80
+    bm_wood = bmesh.new()
+
+    # 3 tiered wooden benches (front = -Y, back = +Y), risers flush up to seat plank
+    tiers = [
+        (0.24, -0.52),
+        (0.56,  0.00),
+        (0.88,  0.52),
+    ]
+    for seat_z, y_pos in tiers:
+        ret_plank = bmesh.ops.create_cube(bm_wood, size=1.0)
+        bmesh.ops.scale(bm_wood, vec=(width, 0.48, 0.08), verts=ret_plank["verts"])
+        bmesh.ops.translate(bm_wood, verts=ret_plank["verts"], vec=(0.0, y_pos, seat_z - 0.04))
+
+        # Solid flush riser right under plank (zero gap/slit!)
+        riser_h = seat_z - 0.075
+        ret_riser = bmesh.ops.create_cube(bm_wood, size=1.0)
+        bmesh.ops.scale(bm_wood, vec=(width - 0.04, 0.06, riser_h), verts=ret_riser["verts"])
+        bmesh.ops.translate(bm_wood, verts=ret_riser["verts"], vec=(0.0, y_pos - 0.20, riser_h * 0.5))
+
+    wood_obj = create_mesh_obj("GrandstandWood", bm_wood, mat_wood, smooth=False)
+    apply_box_uvs(wood_obj, 0.8)
+    objs.append(wood_obj)
+
+    # Structural side frames, step-aligned sloped railings, canopy rafters & posts
+    bm_frame = bmesh.new()
+    for sx in (-1.0, 1.0):
+        x_side = sx * (width * 0.5 - 0.08)
+        for y_post, h_post in ((-0.70, 2.08), (0.74, 2.40)):
+            ret_p = bmesh.ops.create_cube(bm_frame, size=1.0)
+            bmesh.ops.scale(bm_frame, vec=(0.11, 0.11, h_post), verts=ret_p["verts"])
+            bmesh.ops.translate(bm_frame, verts=ret_p["verts"], vec=(x_side, y_post, h_post * 0.5))
+
+        # Step-aligned side stringer (low in front -Y, high in back +Y => +28 deg around X)
+        ret_str = bmesh.ops.create_cube(bm_frame, size=1.0)
+        bmesh.ops.scale(bm_frame, vec=(0.09, 1.56, 0.10), verts=ret_str["verts"])
+        bmesh.ops.rotate(
+            bm_frame, verts=ret_str["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(28.0), 3, "X")
+        )
+        bmesh.ops.translate(bm_frame, verts=ret_str["verts"], vec=(x_side, 0.02, 0.54))
+
+        # Step-aligned handrail parallel to steps (+28 deg around X)
+        ret_arm = bmesh.ops.create_cube(bm_frame, size=1.0)
+        bmesh.ops.scale(bm_frame, vec=(0.08, 1.50, 0.08), verts=ret_arm["verts"])
+        bmesh.ops.rotate(
+            bm_frame, verts=ret_arm["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(28.0), 3, "X")
+        )
+        bmesh.ops.translate(bm_frame, verts=ret_arm["verts"], vec=(x_side, 0.02, 1.02))
+
+    # Back safety railing + top roof crossbeam
+    ret_rail = bmesh.ops.create_cube(bm_frame, size=1.0)
+    bmesh.ops.scale(bm_frame, vec=(width, 0.08, 0.10), verts=ret_rail["verts"])
+    bmesh.ops.translate(bm_frame, verts=ret_rail["verts"], vec=(0.0, 0.74, 1.36))
+
+    for y_beam, z_beam in ((-0.70, 2.04), (0.74, 2.34)):
+        ret_b = bmesh.ops.create_cube(bm_frame, size=1.0)
+        bmesh.ops.scale(bm_frame, vec=(width + 0.08, 0.09, 0.09), verts=ret_b["verts"])
+        bmesh.ops.translate(bm_frame, verts=ret_b["verts"], vec=(0.0, y_beam, z_beam))
+
+    frame_obj = create_mesh_obj("GrandstandFrame", bm_frame, mat_dark_wood, smooth=False)
+    apply_box_uvs(frame_obj, 1.0)
+    objs.append(frame_obj)
+
+    # Sloped striped fabric canopy roof (4 red stripes + 3 cream stripes alternating!)
+    bm_canopy = bmesh.new()
+    bm_trim = bmesh.new()
+    stripe_count = 7
+    total_w = width + 0.30
+    stripe_w = total_w / stripe_count
+    for i in range(stripe_count):
+        sx = -total_w * 0.5 + (i + 0.5) * stripe_w
+        target_bm = bm_canopy if (i % 2 == 0) else bm_trim
+        ret_s = bmesh.ops.create_cube(target_bm, size=1.0)
+        bmesh.ops.scale(target_bm, vec=(stripe_w + 0.004, 1.78, 0.065), verts=ret_s["verts"])
+        bmesh.ops.rotate(
+            target_bm, verts=ret_s["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(11.5), 3, "X")
+        )
+        bmesh.ops.translate(target_bm, verts=ret_s["verts"], vec=(sx, 0.02, 2.25))
+
+    # Front valance & 7 hanging triangular pennants along front lip (-Y)
+    ret_valance = bmesh.ops.create_cube(bm_trim, size=1.0)
+    bmesh.ops.scale(bm_trim, vec=(total_w, 0.05, 0.13), verts=ret_valance["verts"])
+    bmesh.ops.translate(bm_trim, verts=ret_valance["verts"], vec=(0.0, -0.82, 2.04))
+
+    for i in range(7):
+        px = -1.62 + i * 0.54
+        target_bm = bm_canopy if (i % 2 == 1) else bm_trim
+        ret_tri = bmesh.ops.create_cone(
+            target_bm, cap_ends=True, cap_tris=False, segments=3,
+            radius1=0.14, radius2=0.01, depth=0.19
+        )
+        bmesh.ops.rotate(
+            target_bm, verts=ret_tri["verts"],
+            cent=(0.0, 0.0, 0.0),
+            matrix=Matrix.Rotation(math.radians(180.0), 3, "X")
+        )
+        bmesh.ops.scale(target_bm, vec=(1.0, 0.22, 1.0), verts=ret_tri["verts"])
+        bmesh.ops.translate(target_bm, verts=ret_tri["verts"], vec=(px, -0.83, 1.89))
+
+    canopy_obj = create_mesh_obj("GrandstandCanopy", bm_canopy, mat_canopy, smooth=False)
+    apply_box_uvs(canopy_obj, 0.6)
+    objs.append(canopy_obj)
+
+    trim_obj = create_mesh_obj("GrandstandBanner", bm_trim, mat_trim, smooth=False)
+    apply_box_uvs(trim_obj, 1.2)
+    objs.append(trim_obj)
+
+    ground_objects(objs)
+    out_path = export_selected_glb(objs, os.path.join(out_dir, "grandstand.glb"))
+    stats = measure_objects(objs)
+    return out_path, stats
+
+
+
+
 def parse_args():
     argv = sys.argv
     if "--" in argv:
@@ -896,6 +1207,8 @@ def main():
         ("pyramid.glb", build_pyramid),
         ("palm.glb", build_palm),
         ("tent.glb", build_tent),
+        ("spectator.glb", build_spectator),
+        ("grandstand.glb", build_grandstand),
     ]
 
     total_bytes = 0

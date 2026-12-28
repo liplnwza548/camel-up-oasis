@@ -8,6 +8,7 @@ import type { PropKind } from './net/types.js';
 import { OasisEnvironment } from './oasisEnvironment.js';
 import {
   CAMEL_HEX_COLORS as CH,
+  makeContactShadowTexture,
   makeDesertSandTexture,
   makeDieFaceTexture,
   makePyramidStoneTexture,
@@ -25,7 +26,7 @@ export type SceneHoverTarget =
   | { kind: 'tile'; space: number; tileId: string };
 
 export interface OasisSceneOptions {
-  glbBase64?: Partial<Record<'camel' | 'pyramid' | 'palm' | 'tent', string>>;
+  glbBase64?: Partial<Record<'camel' | 'pyramid' | 'palm' | 'tent' | 'spectator' | 'grandstand', string>>;
   audio?: OasisAudio;
   onPyramidTap?: () => void;
   onSpaceTap?: (space: number) => void;
@@ -375,22 +376,28 @@ export class OasisScene {
     this.ren.shadowMap.enabled = true;
     this.ren.shadowMap.type = isSoftware ? T.BasicShadowMap : T.PCFSoftShadowMap;
     this.ren.toneMapping = T.ACESFilmicToneMapping;
-    this.ren.toneMappingExposure = 1.06;
+    this.ren.toneMappingExposure = 1.08;
     this.ren.domElement.className = 'oasis-canvas-layer';
     container.appendChild(this.ren.domElement);
 
     this.sc.background = new T.Color('#E8C38C');
-    this.sc.fog = new T.FogExp2('#E8C38C', 0.0105);
-    this.hemi = new T.HemisphereLight('#FFF5E0', '#C98E55', isSoftware ? 1.18 : 1.05);
+    this.sc.fog = new T.FogExp2('#E8C38C', 0.0102);
+    this.hemi = new T.HemisphereLight('#FFF6E6', '#B87846', isSoftware ? 1.08 : 0.94);
     this.sc.add(this.hemi);
 
-    this.sun = new T.DirectionalLight('#FFF0D4', isSoftware ? 2.35 : 2.25);
+    this.sun = new T.DirectionalLight('#FFEBD0', isSoftware ? 2.45 : 2.38);
     this.sun.position.set(14, 23, 12);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(isSoftware ? 512 : 2048, isSoftware ? 512 : 2048);
     Object.assign(this.sun.shadow.camera, { near: 2, far: 60, left: -15, right: 15, top: 15, bottom: -15 });
-    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
     this.sc.add(this.sun);
+
+    // v8.0 Back-left turquoise oasis rim light for crisp 3D silhouette separation
+    const rimLight = new T.DirectionalLight('#74E2DD', isSoftware ? 0.52 : 0.62);
+    rimLight.position.set(-16, 11, -14);
+    this.sc.add(rimLight);
 
     const oasisGlow = new T.PointLight('#5CD6CE', 1.4, 18, 1.5);
     oasisGlow.position.set(0, 1.2, 0);
@@ -441,6 +448,21 @@ export class OasisScene {
   public resetCamera(): void {
     this.rig.reset();
     this.op.onCameraChange?.(this.rig.snapshot());
+  }
+
+  public zoomCamera(factor: number): void {
+    this.rig.zoomByFactor(factor);
+    this.op.onCameraChange?.(this.rig.snapshot());
+  }
+
+  public playOpeningSweep(): void {
+    this.rig.zoomByFactor(1.14);
+    window.setTimeout(() => {
+      if (!this.dead) {
+        this.rig.reset();
+        this.op.onCameraChange?.(this.rig.snapshot());
+      }
+    }, 80);
   }
 
   public setAutoFollow(enabled: boolean): void {
@@ -525,7 +547,7 @@ export class OasisScene {
 
     // Sculpted Golden Desert Dunes + Turquoise Oasis Moat + Winding Desert River
     const sTex = this.tr(makeDesertSandTexture());
-    sTex.repeat.set(8, 8);
+    sTex.repeat.set(6, 6);
     const dg = new P(92, 92, 64, 64);
     dg.rotateX(-PI / 2);
     const pa = dg.attributes.position as T.BufferAttribute;
@@ -550,6 +572,42 @@ export class OasisScene {
     }
     dg.computeVertexNormals();
     const sM = this.m('#FFFFFF', 0.92, sTex);
+    sM.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vOasisWorldPos;',
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          '#include <worldpos_vertex>\nvOasisWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vOasisWorldPos;',
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+            vec2 uv1 = vMapUv;
+            float c37 = 0.7986355;
+            float s37 = 0.6018150;
+            vec2 uv2 = mat2(c37, -s37, s37, c37) * (vMapUv * 0.43 + vec2(0.17, 0.31));
+            vec4 tex1 = texture2D(map, uv1);
+            vec4 tex2 = texture2D(map, uv2);
+            float blendW = 0.5 + 0.5 * sin(vOasisWorldPos.x * 0.14 + vOasisWorldPos.z * 0.11);
+            vec4 sampledDiffuseColor = mix(tex1, tex2, 0.32 + 0.24 * blendW);
+            float duneMacro = sin(vOasisWorldPos.x * 0.085 - vOasisWorldPos.z * 0.07) * 0.055;
+            sampledDiffuseColor.rgb *= (1.0 + duneMacro);
+            float rad = length(vOasisWorldPos.xz);
+            float moatWet = smoothstep(3.35, 3.85, rad) * (1.0 - smoothstep(5.55, 6.25, rad));
+            float wetMix = clamp(moatWet * 0.55, 0.0, 0.55);
+            sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, sampledDiffuseColor.rgb * vec3(0.76, 0.66, 0.56), wetMix);
+            diffuseColor *= sampledDiffuseColor;
+          #endif`,
+        );
+    };
     this.mk(dg, sM, 0, 0, 0, this.sc, false);
     this.mk(new C(3.92, 4.28, 0.38, 44), sM, 0, -0.02, 0, this.sc, false);
 
@@ -571,7 +629,7 @@ export class OasisScene {
     // Carved 16-Space Sandstone Circular Track + Space 16 Finish Flag
     const slM = this.m('#D8B484', 0.84);
     for (const r of [5.68, 7.58]) {
-      this.mk(new T.TorusGeometry(r, 0.14, 8, 64), this.m('#CFA978', 0.82), 0, 0.24).rotation.x = PI / 2;
+      this.mk(new T.TorusGeometry(r, 0.14, 8, 64), this.m('#8C5A32', 0.78), 0, 0.24).rotation.x = PI / 2;
     }
     for (let sp = 1; sp <= 16; sp += 1) {
       const a = sA(sp);
@@ -829,7 +887,7 @@ export class OasisScene {
     this.sc.add(this.dust);
   }
 
-  private async loadGlbs(glbs: Partial<Record<'camel' | 'pyramid' | 'palm' | 'tent', string>>): Promise<void> {
+  private async loadGlbs(glbs: Partial<Record<'camel' | 'pyramid' | 'palm' | 'tent' | 'spectator' | 'grandstand', string>>): Promise<void> {
     const loader = new GLTFLoader();
     const parseB64 = (b64: string): Promise<T.Group> =>
       new Promise((resolve, reject) => {
@@ -867,6 +925,14 @@ export class OasisScene {
       } catch { /* keep fallback */ }
     }
 
+    const sharedContactTex = this.tr(makeContactShadowTexture());
+    const sharedCamelShadowMat = this.tr(new T.MeshBasicMaterial({ map: sharedContactTex, transparent: true, opacity: 0.72, depthWrite: false }));
+    const sharedTentShadowMat = this.tr(new T.MeshBasicMaterial({ map: sharedContactTex, transparent: true, opacity: 0.56, depthWrite: false }));
+    const sharedPalmShadowMat = this.tr(new T.MeshBasicMaterial({ map: sharedContactTex, transparent: true, opacity: 0.48, depthWrite: false }));
+    const sharedCamelShadowGeo = this.tr(new T.CircleGeometry(0.46, 18));
+    const sharedTentShadowGeo = this.tr(new T.CircleGeometry(1.38, 18));
+    const sharedPalmShadowGeo = this.tr(new T.CircleGeometry(0.92, 16));
+
     // 2. Sculpted Painted Wooden Camel GLB (dual wood body + patterned saddlecloth!)
     if (glbs.camel) {
       try {
@@ -888,6 +954,12 @@ export class OasisScene {
               }
               o.userData = { kind: 'camel', color: c };
             });
+            // v8.0 Grounded contact shadow disc (toggled visible only on bottom stack layer)
+            const cShadow = new T.Mesh(sharedCamelShadowGeo, sharedCamelShadowMat);
+            cShadow.name = 'CamelContactShadow';
+            cShadow.rotation.x = -PI / 2;
+            cShadow.position.set(0, 0.022, 0);
+            clone.add(cShadow);
             clone.position.copy(prev.position);
             clone.rotation.copy(prev.rotation);
             clone.visible = prev.visible;
@@ -923,6 +995,10 @@ export class OasisScene {
               }
             });
             this.propsG.add(t);
+            const tSh = new T.Mesh(sharedTentShadowGeo, sharedTentShadowMat);
+            tSh.rotation.x = -PI / 2;
+            tSh.position.set(cos(a) * r, 0.08, sin(a) * r);
+            this.propsG.add(tSh);
           });
         }
       } catch { /* ignore */ }
@@ -960,10 +1036,28 @@ export class OasisScene {
               }
             });
             this.propsG.add(p);
+            const pSh = new T.Mesh(sharedPalmShadowGeo, sharedPalmShadowMat);
+            pSh.scale.setScalar(sc);
+            pSh.rotation.x = -PI / 2;
+            pSh.position.set(cos(a) * r, 0.08, sin(a) * r);
+            this.propsG.add(pSh);
             this.plms.push(p);
           });
         }
       } catch { /* ignore */ }
+    }
+
+    // 5. v8.0 Sculpted Chibi Spectators & 3-Tier Wooden Grandstands GLB
+    if (glbs.spectator || glbs.grandstand) {
+      try {
+        const [spectator, grandstand] = await Promise.all([
+          glbs.spectator ? parseB64(glbs.spectator) : Promise.resolve(undefined),
+          glbs.grandstand ? parseB64(glbs.grandstand) : Promise.resolve(undefined),
+        ]);
+        if (!this.dead) {
+          this.env.attachGlbAssets({ spectator, grandstand });
+        }
+      } catch { /* keep procedural fallback */ }
     }
   }
 
@@ -983,6 +1077,8 @@ export class OasisScene {
         // Tangential facing along clockwise track; finish lanes continue past the gate.
         m.rotation.set(0, facingFor(col, rawKey), 0);
         m.scale.setScalar(CAMEL_SCALE);
+        const sh = m.getObjectByName('CamelContactShadow');
+        if (sh) sh.visible = i === 0;
         m.visible = true;
       });
     }
@@ -1528,7 +1624,7 @@ export class OasisScene {
                   this.rig.addShake(0.22, 0.18);
                 }
                 this.burst(new V3(targetPos.x, BY + 0.14, targetPos.z), '#E8C58E', 14);
-                this.op.audio?.playStackLand();
+                this.op.audio?.playStackLand(destFinal.length);
               } else {
                 this.burst(new V3(targetPos.x, BY + 0.14, targetPos.z), '#E8C58E', 7);
                 this.op.audio?.playCamelStep(hopIdx);

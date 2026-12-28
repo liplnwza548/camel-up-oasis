@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeOasisWaterTexture, makeWaterNormalTexture } from './textures.js';
+import { makeContactShadowTexture, makeOasisWaterTexture, makeWaterNormalTexture } from './textures.js';
 
 interface Disposable {
   dispose: () => void;
@@ -70,6 +70,13 @@ const ROBE_PALETTE = [
   '#7D3B96', '#D66B27', '#2D8A4E', '#B8395C', '#EFE2C6',
 ] as const;
 const HEAD_PALETTE = ['#F6E6C6', '#E8C496', '#FFF3D9', '#D6A46E', '#F0C76B', '#C95A3A'] as const;
+const SKIN_PALETTE = ['#E8B994', '#D8A078', '#C68860', '#F0C8A4', '#B77852'] as const;
+const GRANDSTAND_SLOTS: ReadonlyArray<{ deg: number; r: number }> = [
+  { deg: -66, r: 10.6 },
+  { deg: 92, r: 10.6 },
+  { deg: 120, r: 10.7 },
+  { deg: 190, r: 10.6 },
+];
 
 function createPrng(seed: number): () => number {
   let state = seed >>> 0;
@@ -387,9 +394,15 @@ export class OasisEnvironment {
   private readonly haloDayColor = new THREE.Color('#FFF3D1');
   private readonly haloGoldenColor = new THREE.Color('#FFAD5C');
 
-  // Instanced spectator crowd (2 draw calls total: bodies + heads)
+  // Instanced spectator crowd (GLB 5-part or procedural 2-part fallback)
   private crowdBodies: THREE.InstancedMesh | null = null;
   private crowdHeads: THREE.InstancedMesh | null = null;
+  private crowdEyes: THREE.InstancedMesh | null = null;
+  private crowdTurbans: THREE.InstancedMesh | null = null;
+  private crowdArms: THREE.InstancedMesh | null = null;
+  private crowdIsGlb = false;
+  private readonly crowdGroup = new THREE.Group();
+  private readonly grandstandGroup = new THREE.Group();
   private readonly spectators: SpectatorEntry[] = [];
   private cheerRemaining = 0;
   private cheerDuration = 2.5;
@@ -418,6 +431,7 @@ export class OasisEnvironment {
     this.sun = sun;
     this.hemi = hemi;
     this.root.name = 'oasis-environment';
+    this.root.add(this.grandstandGroup, this.crowdGroup);
   }
 
   private track<T extends Disposable>(item: T): T {
@@ -838,7 +852,7 @@ export class OasisEnvironment {
     }
   }
 
-  private buildSpectatorCrowd(): void {
+  private populateSpectatorEntries(includeGrandstands: boolean): void {
     const rand = createPrng(20261228);
     this.spectators.length = 0;
 
@@ -855,7 +869,6 @@ export class OasisEnvironment {
         let x = cos(a) * rad;
         let z = sin(a) * rad;
 
-        // Keep spectators out of the river channels
         if (isNearRiverChannel(x, z)) {
           degOffset = -Math.sign(degOffset || 1) * 9.0;
           rad = 8.15;
@@ -865,14 +878,13 @@ export class OasisEnvironment {
         }
 
         const baseY = sampleSandGroundY(x, z);
-        // Face inward toward the race track center with natural slight variation
         const rotY = atan2(-x, -z) + (rand() - 0.5) * 0.35;
         this.spectators.push({
           x,
           baseY,
           z,
           rotY,
-          scale: 0.86 + rand() * 0.26,
+          scale: 0.92 + rand() * 0.22,
           phase: rand() * PI * 2,
           cheerPhase: rand() * PI * 2,
           cheerAmp: 0.22 + rand() * 0.14,
@@ -880,9 +892,50 @@ export class OasisEnvironment {
       }
     }
 
+    if (includeGrandstands) {
+      // 48 spectators seated/standing across 4 wooden grandstands (3 tiers x 4 per tier)
+      const tiers: ReadonlyArray<[number, number]> = [
+        [0.24, 0.52],
+        [0.56, 0.0],
+        [0.88, -0.52],
+      ];
+      const gScale = 1.05;
+      for (const slot of GRANDSTAND_SLOTS) {
+        const a = slot.deg * DEG;
+        const gx = cos(a) * slot.r;
+        const gz = sin(a) * slot.r;
+        const gy = sampleSandGroundY(gx, gz);
+        const rotY = atan2(-gx, -gz);
+        const cr = cos(rotY);
+        const sr = sin(rotY);
+        for (const [ly, lz] of tiers) {
+          for (let seat = 0; seat < 4; seat += 1) {
+            const lx = -1.32 + seat * 0.88 + (rand() - 0.5) * 0.12;
+            const wx = gx + (lx * cr + lz * sr) * gScale;
+            const wz = gz + (-lx * sr + lz * cr) * gScale;
+            const wy = gy + ly * gScale;
+            this.spectators.push({
+              x: wx,
+              baseY: wy,
+              z: wz,
+              rotY: rotY + (rand() - 0.5) * 0.22,
+              scale: 0.88 + rand() * 0.18,
+              phase: rand() * PI * 2,
+              cheerPhase: rand() * PI * 2,
+              cheerAmp: 0.18 + rand() * 0.12,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private buildSpectatorCrowd(): void {
+    this.populateSpectatorEntries(false);
+    const rand = createPrng(9001337);
     const total = this.spectators.length;
 
-    // Draw call 1: Stylized robed spectator torsos (origin at feet y = 0)
+    // Fallback procedural crowd until spectator.glb attaches
     const bodyGeo = this.track(new THREE.CylinderGeometry(0.105, 0.205, 0.56, 7));
     bodyGeo.translate(0, 0.28, 0);
     const bodyMat = this.track(
@@ -893,8 +946,6 @@ export class OasisEnvironment {
         flatShading: true,
       }),
     );
-
-    // Draw call 2: Stylized heads / turbans
     const headGeo = this.track(new THREE.DodecahedronGeometry(0.135, 1));
     const headMat = this.track(
       new THREE.MeshStandardMaterial({
@@ -923,8 +974,137 @@ export class OasisEnvironment {
 
     this.crowdBodies = bodies;
     this.crowdHeads = heads;
-    this.root.add(bodies, heads);
+    this.crowdEyes = null;
+    this.crowdTurbans = null;
+    this.crowdArms = null;
+    this.crowdIsGlb = false;
+    this.crowdGroup.clear();
+    this.crowdGroup.add(bodies, heads);
     this.updateSpectatorMatrices(0);
+  }
+
+  /** v8.0: Upgrade crowd & perimeter with sculpted Blender spectator.glb + grandstand.glb */
+  public attachGlbAssets(assets: { spectator?: THREE.Group; grandstand?: THREE.Group }): void {
+    if (this.disposed || !this.built) return;
+
+    const hasGrandstands = Boolean(assets.grandstand);
+    if (assets.grandstand) {
+      this.grandstandGroup.clear();
+      const shadowTex = this.track(makeContactShadowTexture());
+      const shadowMat = this.track(
+        new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          opacity: 0.64,
+          depthWrite: false,
+        }),
+      );
+      const shadowGeo = this.track(new THREE.PlaneGeometry(4.8, 2.5));
+      shadowGeo.rotateX(-PI / 2);
+
+      const gScale = 1.05;
+      for (const slot of GRANDSTAND_SLOTS) {
+        const a = slot.deg * DEG;
+        const gx = cos(a) * slot.r;
+        const gz = sin(a) * slot.r;
+        const gy = sampleSandGroundY(gx, gz);
+        const rotY = atan2(-gx, -gz);
+
+        const stand = assets.grandstand.clone(true);
+        stand.position.set(gx, gy, gz);
+        stand.rotation.y = rotY;
+        stand.scale.setScalar(gScale);
+        stand.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          }
+        });
+        this.grandstandGroup.add(stand);
+
+        const sh = new THREE.Mesh(shadowGeo, shadowMat);
+        sh.position.set(gx, gy + 0.03, gz);
+        sh.rotation.y = rotY;
+        this.grandstandGroup.add(sh);
+      }
+    }
+
+    if (assets.spectator) {
+      let robeGeo: THREE.BufferGeometry | null = null;
+      let headGeo: THREE.BufferGeometry | null = null;
+      let eyesGeo: THREE.BufferGeometry | null = null;
+      let turbanGeo: THREE.BufferGeometry | null = null;
+      let armsGeo: THREE.BufferGeometry | null = null;
+
+      assets.spectator.updateMatrixWorld(true);
+      assets.spectator.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const n = o.name.toLowerCase();
+        const g = o.geometry.clone();
+        g.applyMatrix4(o.matrixWorld);
+        if (n.includes('robe')) robeGeo = this.track(g);
+        else if (n.includes('head')) headGeo = this.track(g);
+        else if (n.includes('eye')) eyesGeo = this.track(g);
+        else if (n.includes('turban')) turbanGeo = this.track(g);
+        else if (n.includes('arm')) armsGeo = this.track(g);
+        else g.dispose();
+      });
+
+      if (robeGeo && headGeo && eyesGeo && turbanGeo && armsGeo) {
+        this.populateSpectatorEntries(hasGrandstands);
+        const total = this.spectators.length;
+        const rand = createPrng(20268001);
+
+        const robeMat = this.track(new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.78, metalness: 0.04 }));
+        const headMat = this.track(new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.66, metalness: 0.02 }));
+        const eyesMat = this.track(new THREE.MeshStandardMaterial({ color: '#1F120A', roughness: 0.35, metalness: 0.05 }));
+        const turbMat = this.track(new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.72, metalness: 0.04 }));
+        const armsMat = this.track(new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.76, metalness: 0.04 }));
+
+        const robes = new THREE.InstancedMesh(robeGeo, robeMat, total);
+        const heads = new THREE.InstancedMesh(headGeo, headMat, total);
+        const eyes = new THREE.InstancedMesh(eyesGeo, eyesMat, total);
+        const turbans = new THREE.InstancedMesh(turbanGeo, turbMat, total);
+        const arms = new THREE.InstancedMesh(armsGeo, armsMat, total);
+
+        robes.castShadow = true;
+        robes.receiveShadow = true;
+        heads.castShadow = true;
+        heads.receiveShadow = true;
+        eyes.castShadow = false;
+        eyes.receiveShadow = false;
+        turbans.castShadow = true;
+        turbans.receiveShadow = true;
+        arms.castShadow = false;
+        arms.receiveShadow = true;
+
+        const col = new THREE.Color();
+        for (let i = 0; i < total; i += 1) {
+          const robeHex = ROBE_PALETTE[Math.floor(rand() * ROBE_PALETTE.length)]!;
+          col.set(robeHex);
+          robes.setColorAt(i, col);
+          arms.setColorAt(i, col);
+          col.set(SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)]!);
+          heads.setColorAt(i, col);
+          col.set(HEAD_PALETTE[Math.floor(rand() * HEAD_PALETTE.length)]!);
+          turbans.setColorAt(i, col);
+        }
+        if (robes.instanceColor) robes.instanceColor.needsUpdate = true;
+        if (arms.instanceColor) arms.instanceColor.needsUpdate = true;
+        if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+        if (turbans.instanceColor) turbans.instanceColor.needsUpdate = true;
+
+        this.crowdGroup.clear();
+        this.crowdGroup.add(robes, heads, eyes, turbans, arms);
+        this.crowdBodies = robes;
+        this.crowdHeads = heads;
+        this.crowdEyes = eyes;
+        this.crowdTurbans = turbans;
+        this.crowdArms = arms;
+        this.crowdIsGlb = true;
+        this.updateSpectatorMatrices(0);
+      }
+    }
   }
 
   private updateSpectatorMatrices(t: number): void {
@@ -936,37 +1116,53 @@ export class OasisEnvironment {
 
     for (let i = 0; i < this.spectators.length; i += 1) {
       const sp = this.spectators[i]!;
-      const idleBob = sin(t * 2.1 + sp.phase) * 0.025;
+      const idleBob = sin(t * 2.1 + sp.phase) * 0.024;
       const cheerHop = cheerEnv > 0.001
         ? abs(sin(t * 9.5 + sp.cheerPhase)) * sp.cheerAmp * cheerEnv
         : 0;
-      const swayZ = sin(t * 1.6 + sp.phase) * 0.055 + (cheerEnv > 0.001 ? sin(t * 11.0 + sp.cheerPhase) * 0.14 * cheerEnv : 0);
+      const swayZ = sin(t * 1.6 + sp.phase) * 0.048 + (cheerEnv > 0.001 ? sin(t * 11.0 + sp.cheerPhase) * 0.14 * cheerEnv : 0);
       const yOffset = max(0, idleBob + cheerHop);
-      const stretchY = sp.scale * (1 + cheerHop * 0.32);
-      const squashXZ = sp.scale * (1 - cheerHop * 0.12);
+      const stretchY = sp.scale * (1 + cheerHop * 0.28);
+      const squashXZ = sp.scale * (1 - cheerHop * 0.10);
 
-      // Update body
       this.dummy.position.set(sp.x, sp.baseY + yOffset, sp.z);
       this.dummy.rotation.set(0, sp.rotY, swayZ);
       this.dummy.scale.set(squashXZ, stretchY, squashXZ);
       this.dummy.updateMatrix();
       this.crowdBodies.setMatrixAt(i, this.dummy.matrix);
 
-      // Update head riding above torso
-      const headH = 0.655 * stretchY;
-      this.dummy.position.set(
-        sp.x - sin(swayZ) * 0.06,
-        sp.baseY + yOffset + headH,
-        sp.z,
-      );
-      this.dummy.rotation.set(0, sp.rotY, swayZ * 0.7);
-      this.dummy.scale.setScalar(sp.scale);
-      this.dummy.updateMatrix();
-      this.crowdHeads.setMatrixAt(i, this.dummy.matrix);
+      if (this.crowdIsGlb) {
+        this.crowdHeads.setMatrixAt(i, this.dummy.matrix);
+        this.crowdEyes?.setMatrixAt(i, this.dummy.matrix);
+        this.crowdTurbans?.setMatrixAt(i, this.dummy.matrix);
+
+        // Animated cheering arm-wave (extra vertical lift & rhythmic roll)
+        const armLift = (cheerEnv > 0.001 ? abs(sin(t * 12.5 + sp.cheerPhase)) * 0.08 * cheerEnv : sin(t * 2.6 + sp.phase) * 0.014);
+        const armRoll = swayZ + (cheerEnv > 0.001 ? sin(t * 13.0 + sp.cheerPhase) * 0.16 * cheerEnv : sin(t * 2.2 + sp.phase) * 0.04);
+        this.dummy.position.set(sp.x, sp.baseY + yOffset + armLift, sp.z);
+        this.dummy.rotation.set(0, sp.rotY, armRoll);
+        this.dummy.scale.set(squashXZ, stretchY, squashXZ);
+        this.dummy.updateMatrix();
+        this.crowdArms?.setMatrixAt(i, this.dummy.matrix);
+      } else {
+        const headH = 0.655 * stretchY;
+        this.dummy.position.set(
+          sp.x - sin(swayZ) * 0.06,
+          sp.baseY + yOffset + headH,
+          sp.z,
+        );
+        this.dummy.rotation.set(0, sp.rotY, swayZ * 0.7);
+        this.dummy.scale.setScalar(sp.scale);
+        this.dummy.updateMatrix();
+        this.crowdHeads.setMatrixAt(i, this.dummy.matrix);
+      }
     }
 
     this.crowdBodies.instanceMatrix.needsUpdate = true;
     this.crowdHeads.instanceMatrix.needsUpdate = true;
+    if (this.crowdEyes) this.crowdEyes.instanceMatrix.needsUpdate = true;
+    if (this.crowdTurbans) this.crowdTurbans.instanceMatrix.needsUpdate = true;
+    if (this.crowdArms) this.crowdArms.instanceMatrix.needsUpdate = true;
   }
 
   public setTensionProgress(progress01: number): void {
@@ -974,7 +1170,7 @@ export class OasisEnvironment {
     this.tensionProgress = p;
 
     this.sun.color.lerpColors(this.sunDayColor, this.sunGoldenColor, p);
-    this.sun.intensity = lerp(2.25, 2.55, p);
+    this.sun.intensity = lerp(2.38, 2.68, p);
 
     this.hemi.color.lerpColors(this.hemiDayColor, this.hemiGoldenColor, p);
     this.hemi.groundColor.lerpColors(this.hemiGroundDayColor, this.hemiGroundGoldenColor, p);
@@ -1084,8 +1280,14 @@ export class OasisEnvironment {
     this.sunHaloMat = null;
     this.lanternGlobeMat = null;
     this.lanternAuraMat = null;
+    this.crowdGroup.clear();
+    this.grandstandGroup.clear();
     this.crowdBodies = null;
     this.crowdHeads = null;
+    this.crowdEyes = null;
+    this.crowdTurbans = null;
+    this.crowdArms = null;
+    this.crowdIsGlb = false;
     this.pennantFlags = null;
     this.spectators.length = 0;
     this.pennants.length = 0;
