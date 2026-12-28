@@ -252,31 +252,63 @@ export function makeSandstoneTileTexture(spaceNumber: number, isFinish = false):
   const size = 512;
   const { canvas, ctx } = makeCanvas(size, size);
   const rand = createPrng(spaceNumber * 9187 + (isFinish ? 777 : 0));
+  const isEven = spaceNumber % 2 === 0;
 
   const grad = ctx.createLinearGradient(0, 0, size, size);
-  grad.addColorStop(0, '#E9CE9F');
-  grad.addColorStop(0.5, '#DEC08D');
-  grad.addColorStop(1, '#CCA66E');
+  if (isEven) {
+    // Even spaces: lighter ivory-limestone
+    grad.addColorStop(0, '#F2DFB8');
+    grad.addColorStop(0.5, '#E9D1A2');
+    grad.addColorStop(1, '#DFC28C');
+  } else {
+    // Odd spaces: warmer terracotta-sandstone
+    grad.addColorStop(0, '#E5C48D');
+    grad.addColorStop(0.5, '#D8B177');
+    grad.addColorStop(1, '#C99D62');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
+  // Subtle carved limestone grain speckles
   for (let i = 0; i < 2400; i += 1) {
     const x = rand() * size;
     const y = rand() * size;
     const r = 0.6 + rand() * 1.6;
-    ctx.fillStyle = rand() > 0.5 ? `rgba(128, 86, 44, ${0.06 + rand() * 0.1})` : `rgba(255, 245, 224, ${0.07 + rand() * 0.1})`;
+    ctx.fillStyle = rand() > 0.5
+      ? `rgba(116, 74, 34, ${0.06 + rand() * 0.1})`
+      : `rgba(255, 248, 228, ${0.08 + rand() * 0.11})`;
     ctx.fillRect(x, y, r, r);
   }
 
-  ctx.strokeStyle = 'rgba(255, 246, 226, 0.58)'; ctx.lineWidth = 10; ctx.strokeRect(8, 8, size - 16, size - 16);
-  ctx.strokeStyle = 'rgba(110, 74, 38, 0.55)'; ctx.lineWidth = 6; ctx.strokeRect(20, 20, size - 40, size - 40);
-  ctx.strokeStyle = 'rgba(122, 82, 42, 0.36)'; ctx.lineWidth = 4; ctx.strokeRect(42, 42, size - 84, size - 84);
+  // Soft inner radial lift to help the central numeral read cleanly from afar
+  const centerGlow = ctx.createRadialGradient(size / 2, size / 2, 36, size / 2, size / 2, size * 0.46);
+  centerGlow.addColorStop(0, isEven ? 'rgba(255, 250, 236, 0.24)' : 'rgba(255, 242, 214, 0.18)');
+  centerGlow.addColorStop(1, 'rgba(92, 54, 20, 0.08)');
+  ctx.fillStyle = centerGlow;
+  ctx.fillRect(0, 0, size, size);
+
+  // Stronger dark-gold engraved border & bevel framing
+  ctx.strokeStyle = 'rgba(255, 248, 228, 0.72)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(7, 7, size - 14, size - 14);
+
+  ctx.strokeStyle = '#6B4216';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(20, 20, size - 40, size - 40);
+
+  ctx.strokeStyle = isFinish ? '#F2C14E' : '#D49E3C';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(29, 29, size - 58, size - 58);
+
+  ctx.strokeStyle = 'rgba(90, 52, 18, 0.68)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(42, 42, size - 84, size - 84);
 
   const drawCornerInlay = (cx: number, cy: number, dx: number, dy: number): void => {
     ctx.save(); ctx.translate(cx, cy); ctx.scale(dx, dy);
-    ctx.fillStyle = '#C45B3A'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(56, 0); ctx.lineTo(0, 56); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#2B9C9F'; ctx.beginPath(); ctx.moveTo(8, 8); ctx.lineTo(38, 8); ctx.lineTo(8, 38); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#F0C76B'; ctx.beginPath(); ctx.arc(16, 16, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#B84C2C'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(58, 0); ctx.lineTo(0, 58); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#249498'; ctx.beginPath(); ctx.moveTo(8, 8); ctx.lineTo(39, 8); ctx.lineTo(8, 39); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#F6CF6E'; ctx.beginPath(); ctx.arc(16, 16, 5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   };
   drawCornerInlay(44, 44, 1, 1);
@@ -290,21 +322,33 @@ export function makeSandstoneTileTexture(spaceNumber: number, isFinish = false):
     const startY = 66;
     for (let row = 0; row < 2; row += 1) {
       for (let col = 0; col < 8; col += 1) {
-        ctx.fillStyle = (row + col) % 2 === 0 ? '#5C3A1E' : '#F4D484';
+        ctx.fillStyle = (row + col) % 2 === 0 ? '#4B2B12' : '#F8DC8E';
         ctx.fillRect(startX + col * cell, startY + row * cell, cell, cell);
       }
     }
-    ctx.strokeStyle = '#6D4320'; ctx.lineWidth = 3; ctx.strokeRect(startX, startY, cell * 8, cell * 2);
+    ctx.strokeStyle = '#5B3414'; ctx.lineWidth = 4; ctx.strokeRect(startX, startY, cell * 8, cell * 2);
   }
 
+  // Crisper high-contrast numeral (#3C210E with soft ivory bevel)
   const label = String(spaceNumber);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `700 ${isFinish ? 190 : 216}px Georgia, "Times New Roman", serif`;
-  const textY = isFinish ? size * 0.59 : size * 0.52;
-  ctx.fillStyle = 'rgba(255, 245, 222, 0.65)'; ctx.fillText(label, size / 2 + 4, textY + 5);
-  ctx.fillStyle = 'rgba(72, 42, 18, 0.45)'; ctx.fillText(label, size / 2 - 2, textY - 2);
-  ctx.fillStyle = '#54351C'; ctx.fillText(label, size / 2, textY);
+  ctx.font = `700 ${isFinish ? 196 : 224}px Georgia, "Times New Roman", serif`;
+  const textY = isFinish ? size * 0.60 : size * 0.52;
+
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255, 248, 228, 0.68)';
+  ctx.lineWidth = 8;
+  ctx.strokeText(label, size / 2, textY);
+
+  ctx.fillStyle = 'rgba(255, 249, 232, 0.88)';
+  ctx.fillText(label, size / 2 + 4, textY + 5);
+
+  ctx.fillStyle = 'rgba(42, 20, 6, 0.42)';
+  ctx.fillText(label, size / 2 - 2, textY - 2);
+
+  ctx.fillStyle = '#3C210E';
+  ctx.fillText(label, size / 2, textY);
 
   return finalizeTexture(canvas, false, 8);
 }
@@ -408,6 +452,61 @@ export function makeOasisWaterTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function makeWaterNormalTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const twoPi = Math.PI * 2;
+
+  // Periodic multi-frequency waves (integer kx, ky guarantee seamless tiling)
+  const waves: ReadonlyArray<{ kx: number; ky: number; amp: number; phase: number }> = [
+    { kx: 2, ky: 1, amp: 0.14, phase: 0.4 },
+    { kx: -1, ky: 3, amp: 0.11, phase: 1.7 },
+    { kx: 3, ky: 3, amp: 0.08, phase: 2.8 },
+    { kx: 5, ky: -2, amp: 0.055, phase: 0.9 },
+    { kx: -4, ky: 5, amp: 0.045, phase: 4.1 },
+    { kx: 7, ky: 4, amp: 0.03, phase: 5.2 },
+    { kx: -6, ky: -5, amp: 0.025, phase: 2.1 },
+  ];
+
+  const strength = 0.62;
+  let ptr = 0;
+  for (let py = 0; py < size; py += 1) {
+    const v = (py / size) * twoPi;
+    for (let px = 0; px < size; px += 1) {
+      const u = (px / size) * twoPi;
+      let dhdu = 0;
+      let dhdv = 0;
+      for (let w = 0; w < waves.length; w += 1) {
+        const wave = waves[w]!;
+        const c = Math.cos(wave.kx * u + wave.ky * v + wave.phase) * wave.amp;
+        dhdu += c * wave.kx;
+        dhdv += c * wave.ky;
+      }
+      const nx = -dhdu * strength;
+      const ny = -dhdv * strength;
+      const nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      data[ptr] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      data[ptr + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      data[ptr + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      data[ptr + 3] = 255;
+      ptr += 4;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  tex.repeat.set(4, 4);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function makeTentStripeTexture(colorA: string, colorB: string): THREE.CanvasTexture {
   const size = 512;
   const { canvas, ctx } = makeCanvas(size, size);
@@ -430,37 +529,164 @@ export function makeTentStripeTexture(colorA: string, colorB: string): THREE.Can
 }
 
 export function makeDieFaceTexture(color: string, pips: 1 | 2 | 3): THREE.CanvasTexture {
-  const { canvas, ctx: c } = makeCanvas(128, 128);
+  const size = 256;
+  const { canvas, ctx: c } = makeCanvas(size, size);
   const b = parseHex(color[0] === '#' ? color : (CAMEL_HEX_COLORS[color as CamelColor] ?? '#C9A875'));
-  const l = mixRgb(b, { r: 255, g: 242, b: 215 }, 0.25);
-  const d = mixRgb(b, { r: 34, g: 18, b: 8 }, 0.42);
-  const g = c.createLinearGradient(0, 0, 128, 128);
-  g.addColorStop(0, rgbCss(l)); g.addColorStop(1, rgbCss(d));
-  c.fillStyle = g; c.fillRect(0, 0, 128, 128);
+  const l = mixRgb(b, { r: 255, g: 244, b: 220 }, 0.28);
+  const d = mixRgb(b, { r: 30, g: 16, b: 8 }, 0.44);
+
+  const g = c.createLinearGradient(0, 0, size, size);
+  g.addColorStop(0, rgbCss(l));
+  g.addColorStop(0.55, rgbCss(b));
+  g.addColorStop(1, rgbCss(d));
+  c.fillStyle = g;
+  c.fillRect(0, 0, size, size);
+
+  // Subtle carved wood grain lines
   const r = createPrng(hashString(color + pips));
-  c.strokeStyle = rgbCss(d, 0.18);
-  for (let i = 0; i < 8; i += 1) {
-    const y = r() * 128;
-    c.beginPath(); c.moveTo(0, y); c.lineTo(128, y + (r() - 0.5) * 6); c.stroke();
+  c.strokeStyle = rgbCss(d, 0.16);
+  c.lineWidth = 2;
+  for (let i = 0; i < 14; i += 1) {
+    const y = r() * size;
+    c.beginPath();
+    c.moveTo(0, y);
+    c.lineTo(size, y + (r() - 0.5) * 12);
+    c.stroke();
   }
-  c.strokeStyle = rgbCss(l, 0.55); c.lineWidth = 6; c.strokeRect(5, 5, 118, 118);
-  const ink = b.r * 0.3 + b.g * 0.59 + b.b * 0.11 > 165 ? '#2C1B10' : '#FFF7E4';
-  const pts: ReadonlyArray<[number, number]> = pips === 1 ? [[64, 64]] : pips === 2 ? [[40, 40], [88, 88]] : [[36, 36], [64, 64], [92, 92]];
+
+  // Crisp beveled wooden die frame (outer rim + sunlit inner bevel + groove)
+  c.strokeStyle = rgbCss(d, 0.65);
+  c.lineWidth = 10;
+  c.strokeRect(5, 5, size - 10, size - 10);
+
+  c.strokeStyle = rgbCss(l, 0.72);
+  c.lineWidth = 8;
+  c.strokeRect(14, 14, size - 28, size - 28);
+
+  c.strokeStyle = rgbCss(d, 0.38);
+  c.lineWidth = 3;
+  c.strokeRect(23, 23, size - 46, size - 46);
+
+  const isLightDie = b.r * 0.3 + b.g * 0.59 + b.b * 0.11 > 165;
+  const ink = isLightDie ? '#24140B' : '#FFF9EB';
+  const pipHighlight = isLightDie ? 'rgba(255, 245, 224, 0.24)' : 'rgba(255, 255, 255, 0.42)';
+  const pts: ReadonlyArray<[number, number]> = pips === 1
+    ? [[128, 128]]
+    : pips === 2
+      ? [[76, 76], [180, 180]]
+      : [[66, 66], [128, 128], [190, 190]];
+
+  const pipR = 26;
   for (const [x, y] of pts) {
-    c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.arc(x + 2, y + 2, 13, 0, 6.29); c.fill();
-    c.fillStyle = ink; c.beginPath(); c.arc(x, y, 12, 0, 6.29); c.fill();
+    // Deeper recessed pip shadow
+    c.fillStyle = 'rgba(0, 0, 0, 0.46)';
+    c.beginPath();
+    c.arc(x + 4, y + 5, pipR + 2.5, 0, Math.PI * 2);
+    c.fill();
+
+    // Subtle crisp outline halo for maximum contrast from overview camera
+    c.fillStyle = isLightDie ? 'rgba(255, 248, 230, 0.55)' : 'rgba(24, 12, 4, 0.55)';
+    c.beginPath();
+    c.arc(x, y, pipR + 2.5, 0, Math.PI * 2);
+    c.fill();
+
+    // High-contrast pip fill
+    c.fillStyle = ink;
+    c.beginPath();
+    c.arc(x, y, pipR, 0, Math.PI * 2);
+    c.fill();
+
+    // Subtle top-left gloss dot inside pip
+    c.fillStyle = pipHighlight;
+    c.beginPath();
+    c.arc(x - 7, y - 7, 7, 0, Math.PI * 2);
+    c.fill();
   }
-  return finalizeTexture(canvas, false, 4);
+  return finalizeTexture(canvas, false, 8);
 }
 
 export function makeSpectatorTileTexture(side: Side, ownerInitial: string): THREE.CanvasTexture {
-  const { canvas, ctx: c } = makeCanvas(128, 128);
+  const size = 256;
+  const { canvas, ctx: c } = makeCanvas(size, size);
   const ok = side === 'CHEER';
-  c.fillStyle = ok ? '#218A74' : '#B63E28'; c.fillRect(0, 0, 128, 128);
-  c.strokeStyle = '#F2C96B'; c.lineWidth = 8; c.strokeRect(6, 6, 116, 116);
-  c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillStyle = '#FFF6DF'; c.font = 'bold 48px Georgia,serif'; c.fillText(ok ? '+1' : '-1', 64, 52);
-  c.fillStyle = '#F2C96B'; c.beginPath(); c.arc(64, 98, 18, 0, 6.29); c.fill();
-  c.fillStyle = '#2B180C'; c.font = 'bold 18px sans-serif'; c.fillText((ownerInitial || 'ค').slice(0, 2), 64, 99);
-  return finalizeTexture(canvas, false, 4);
+
+  // Richer emerald vs crimson radial gradient backdrop
+  const bg = c.createRadialGradient(size / 2, size * 0.42, 18, size / 2, size / 2, size * 0.68);
+  if (ok) {
+    bg.addColorStop(0, '#29B691');
+    bg.addColorStop(0.6, '#1B8269');
+    bg.addColorStop(1, '#105444');
+  } else {
+    bg.addColorStop(0, '#DE4E32');
+    bg.addColorStop(0.6, '#AF321E');
+    bg.addColorStop(1, '#751C11');
+  }
+  c.fillStyle = bg;
+  c.fillRect(0, 0, size, size);
+
+  // Subtle decorative corner diamonds
+  c.fillStyle = 'rgba(248, 215, 126, 0.22)';
+  for (const [cx, cy] of [[34, 34], [size - 34, 34], [34, size - 34], [size - 34, size - 34]] as const) {
+    c.beginPath();
+    c.moveTo(cx, cy - 11);
+    c.lineTo(cx + 11, cy);
+    c.lineTo(cx, cy + 11);
+    c.lineTo(cx - 11, cy);
+    c.closePath();
+    c.fill();
+  }
+
+  // Crisp double gold frame
+  c.strokeStyle = '#7E5214';
+  c.lineWidth = 14;
+  c.strokeRect(7, 7, size - 14, size - 14);
+
+  c.strokeStyle = '#F7D479';
+  c.lineWidth = 9;
+  c.strokeRect(12, 12, size - 24, size - 24);
+
+  c.strokeStyle = 'rgba(255, 245, 214, 0.65)';
+  c.lineWidth = 2.5;
+  c.strokeRect(22, 22, size - 44, size - 44);
+
+  // Bold legible +1 / -1
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = '700 106px Georgia, "Times New Roman", serif';
+  const signLabel = ok ? '+1' : '-1';
+
+  c.fillStyle = 'rgba(22, 10, 4, 0.55)';
+  c.fillText(signLabel, size / 2 + 4, 108);
+
+  c.lineJoin = 'round';
+  c.strokeStyle = 'rgba(42, 20, 8, 0.65)';
+  c.lineWidth = 7;
+  c.strokeText(signLabel, size / 2, 102);
+
+  c.fillStyle = '#FFF9E8';
+  c.fillText(signLabel, size / 2, 102);
+
+  // Gold owner badge medallion
+  c.fillStyle = 'rgba(26, 12, 4, 0.42)';
+  c.beginPath();
+  c.arc(size / 2 + 2, 198, 37, 0, Math.PI * 2);
+  c.fill();
+
+  const medalGrad = c.createLinearGradient(size / 2 - 34, 160, size / 2 + 34, 230);
+  medalGrad.addColorStop(0, '#FCE293');
+  medalGrad.addColorStop(1, '#D8A038');
+  c.fillStyle = medalGrad;
+  c.beginPath();
+  c.arc(size / 2, 195, 35, 0, Math.PI * 2);
+  c.fill();
+
+  c.strokeStyle = '#6E4510';
+  c.lineWidth = 4;
+  c.stroke();
+
+  c.fillStyle = '#261409';
+  c.font = '700 34px sans-serif';
+  c.fillText((ownerInitial || 'ค').slice(0, 2), size / 2, 197);
+
+  return finalizeTexture(canvas, false, 8);
 }
