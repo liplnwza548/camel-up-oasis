@@ -7,14 +7,16 @@ import type { Session } from '../ui/session.js';
 import { OasisAudio } from './audio.js';
 import { computeAwards } from './awards.js';
 import type { AwardRow } from './awards.js';
+import { computeTileThreatSpaces, getPlayerPublicAssets, inspectCamel, inspectSpace } from './boardInspector.js';
+import type { CameraPreset } from './cameraRig.js';
 import { CUTIN_ART_KINDS, cutInArtStatus, isCutInArtDecoded, preloadCutInArt } from './cutinPreload.js';
 import type { CutInArtKind } from './cutinPreload.js';
 import { OASIS_GLB_BASE64 } from './glbAssets.js';
 import { OasisHaptics } from './haptics.js';
 import { OasisHud } from './hud.js';
 import type {
-  CutInData, DieCalloutData, HistoryEntry, LegBannerData, OnlineSeatView, OnlineViewModel, PlayMode,
-  SeatMode, StartGameConfig,
+  BoardInspectorData, CutInData, DieCalloutData, HistoryEntry, LegBannerData, OnlineSeatView, OnlineViewModel,
+  PlayMode, RevealOverlayState, SeatMode, StartGameConfig,
 } from './hud.js';
 export type { CutInData } from './hud.js';
 import { RoomController, loadGuestIdentity, saveGuestIdentity } from './net/roomController.js';
@@ -23,10 +25,19 @@ import { createTransport } from './net/transport.js';
 import { normalizeRoomCode } from './net/types.js';
 import type { Commit, PropKind } from './net/types.js';
 import { OasisScene } from './oasisScene.js';
+import { buildOverallRevealPlan } from './overallReveal.js';
 
 const THAI_COLOR: Record<CamelColor, string> = {
   RED: 'แดง', YELLOW: 'เหลือง', GREEN: 'เขียว', BLUE: 'ฟ้า', PURPLE: 'ม่วง', BLACK: 'ดำ', WHITE: 'ขาว',
 };
+
+const SOLO_PROP_BANTER: Record<PropKind, readonly string[]> = {
+  tomato: ['เห้ย! ปามาโดนอูฐข้า!', 'อย่ารังแกอูฐนะ!', 'เลอะหมดแล้ว!'],
+  coin: ['รับสินบนเหรอ?!', 'โยนมาทางนี้ด้วย!', 'สายเปย์มาเอง!'],
+  fire: ['ไฟลุกแล้ววว!', 'ร้อนแรงเกินต้าน!', 'อูฐซิ่งติดเทอร์โบ!'],
+};
+
+const CAMERA_PRESET_CYCLE: readonly CameraPreset[] = ['overview', 'topdown', 'cinematic'];
 
 /**
  * Local Solo / all-bot games (<= 1 human seat) must never enter a pass-the-device
@@ -70,6 +81,15 @@ export class OasisApp {
   private shakeSeq = 0;
   private history: HistoryEntry[] = [];
 
+  // v7 UX, Camera, Quick Rematch & Grand Finale Reveal
+  private lastStartConfig: StartGameConfig | null = null;
+  private cameraState: { preset: CameraPreset; autoFollow: boolean } = { preset: 'overview', autoFollow: true };
+  private inspectorTarget: { kind: 'camel'; color: CamelColor } | { kind: 'space'; space: number } | null = null;
+  private revealState: RevealOverlayState | null = null;
+  private revealTimer: number | null = null;
+  private banterTimer: number | null = null;
+  private banterSeq = 0;
+
   // Online party (V4). `controller` is null for solo / pass-and-play.
   private playMode: PlayMode = 'local';
   private controller: RoomController | null = null;
@@ -101,20 +121,43 @@ export class OasisApp {
         const p = activePlayer(this.session.state);
         if (seatKind(this.session, p.id) !== 'human') return;
         this.tileSide = null;
+        this.inspectorTarget = null;
         void this.submitIntent({ type: 'ROLL' });
       },
       onSpaceTap: (space) => {
-        if (!this.started || this.busy || this.legBanner || !this.tileSide || this.session.handoffFor) return;
-        const p = activePlayer(this.session.state);
-        if (seatKind(this.session, p.id) !== 'human') return;
-        const type = p.tile.location.kind === 'hand' ? 'PLACE_TILE' : 'MOVE_TILE';
-        const side = this.tileSide;
-        this.tileSide = null;
-        void this.submitIntent({ type, position: space, side });
+        if (!this.started) return;
+        if (this.tileSide) {
+          if (this.busy || this.legBanner || this.session.handoffFor) return;
+          const p = activePlayer(this.session.state);
+          if (seatKind(this.session, p.id) !== 'human') return;
+          const type = p.tile.location.kind === 'hand' ? 'PLACE_TILE' : 'MOVE_TILE';
+          const side = this.tileSide;
+          this.tileSide = null;
+          this.inspectorTarget = null;
+          void this.submitIntent({ type, position: space, side });
+          return;
+        }
+        if (this.session.handoffFor || this.session.state.phase === 'GAME_OVER') return;
+        this.inspectorTarget = { kind: 'space', space };
+        this.audio.playUiClick();
+        this.renderHud();
+      },
+      onSpaceInspect: (space) => {
+        if (!this.started || this.tileSide || this.session.handoffFor || this.session.state.phase === 'GAME_OVER') return;
+        this.inspectorTarget = { kind: 'space', space };
+        this.audio.playUiClick();
+        this.renderHud();
       },
       onCamelTap: (color) => {
-        if (!this.started) return;
-        this.flashToast(`อูฐสี${THAI_COLOR[color]}`);
+        if (!this.started || this.session.handoffFor || this.session.state.phase === 'GAME_OVER') return;
+        this.inspectorTarget = { kind: 'camel', color };
+        this.audio.playUiClick();
+        this.renderHud();
+      },
+      onCameraChange: (st) => {
+        if (this.cameraState.preset === st.preset && this.cameraState.autoFollow === st.autoFollow) return;
+        this.cameraState = { preset: st.preset, autoFollow: st.autoFollow };
+        this.renderHud();
       },
       onDieReveal: (_color, _pips, isCrazy) => {
         // v6.2: no floating die-callout capsule; the 3D scene floats +N/-N numbers + dust.
@@ -138,9 +181,13 @@ export class OasisApp {
 
     this.hud = new OasisHud(hudHost, {
       onStartGame: (cfg) => this.startNewMatch(cfg),
-      onIntent: (intent) => void this.submitIntent(intent),
+      onIntent: (intent) => {
+        this.inspectorTarget = null;
+        void this.submitIntent(intent);
+      },
       onSelectTileMode: (side) => {
         this.tileSide = side;
+        if (side) this.inspectorTarget = null;
         this.syncVisuals();
       },
       onUiTab: () => this.audio.playUiTab(),
@@ -175,6 +222,30 @@ export class OasisApp {
         this.renderHud();
       },
       onNewGame: () => this.handleNewGame(),
+      onRematch: () => this.handleRematch(),
+      onCameraPreset: (preset) => {
+        this.audio.playUiTab();
+        this.scene.setCameraPreset(preset);
+      },
+      onCameraReset: () => {
+        this.audio.playUiClick();
+        this.scene.resetCamera();
+      },
+      onToggleAutoFollow: () => {
+        this.audio.playUiClick();
+        this.scene.setAutoFollow(!this.cameraState.autoFollow);
+      },
+      onCloseInspector: () => {
+        this.inspectorTarget = null;
+        this.renderHud();
+      },
+      onFocusInspector: () => {
+        if (!this.inspectorTarget) return;
+        this.audio.playUiClick();
+        if (this.inspectorTarget.kind === 'camel') this.scene.focusOnCamel(this.inspectorTarget.color);
+        else this.scene.focusOnSpace(this.inspectorTarget.space);
+      },
+      onSkipReveal: () => this.finishReveal(),
       onOnlineCreate: (name, avatarIdx) => this.onOnlineCreate(name, avatarIdx),
       onOnlineJoin: (code, name, avatarIdx) => this.onOnlineJoin(code, name, avatarIdx),
       onOnlineAddBot: () => this.controller?.addBot('normal'),
@@ -226,10 +297,22 @@ export class OasisApp {
       whenReady: () => this.scene.whenReady(),
       getHash: () => hashState(this.session.state),
       finishNow: () => this.finishNow(),
+      finishLocalWithReveal: () => this.finishLocalWithReveal(),
       onlineInfo: () => this.onlineDebugInfo(),
       whenCutInsReady: () => preloadCutInArt().then(() => cutInArtStatus()),
       previewCutIn: (kind: CutInArtKind, holdMs = 1800) => this.previewCutIn(kind, holdMs),
       throwProp: (kind: PropKind) => this.onThrowRequest(kind),
+      getCamera: () => this.scene.getCameraState(),
+      setCameraPreset: (preset: CameraPreset) => this.scene.setCameraPreset(preset),
+      resetCamera: () => this.scene.resetCamera(),
+      inspectCamel: (color: CamelColor) => {
+        this.inspectorTarget = { kind: 'camel', color };
+        this.renderHud();
+      },
+      inspectSpace: (space: number) => {
+        this.inspectorTarget = { kind: 'space', space };
+        this.renderHud();
+      },
     };
 
     // Deep link: `?room=CODE` lands on the online tab with the code prefilled.
@@ -243,6 +326,44 @@ export class OasisApp {
       this.hud.prefillJoin(roomParam, name, avatarIdx);
     }
 
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+        return;
+      }
+      if (e.code === 'Escape') {
+        if (this.inspectorTarget) {
+          this.inspectorTarget = null;
+          this.renderHud();
+        } else if (this.tileSide) {
+          this.tileSide = null;
+          this.syncVisuals();
+        }
+        return;
+      }
+      if (!this.started || this.session.state.phase === 'GAME_OVER') return;
+      if (e.code === 'KeyC') {
+        const idx = CAMERA_PRESET_CYCLE.indexOf(this.cameraState.preset);
+        const next = CAMERA_PRESET_CYCLE[(idx + 1) % CAMERA_PRESET_CYCLE.length]!;
+        this.audio.playUiTab();
+        this.scene.setCameraPreset(next);
+        return;
+      }
+      if (e.code === 'Space') {
+        if (this.busy || this.legBanner || this.session.handoffFor) return;
+        const st = this.session.state;
+        if (st.phase !== 'PLAYER_TURN' || st.pyramidTicketsLeft <= 0) return;
+        const cur = activePlayer(st);
+        const mine = this.playMode !== 'online' || this.controller?.myPlayerId === cur.id;
+        if (seatKind(this.session, cur.id) !== 'human' || !mine) return;
+        e.preventDefault();
+        this.tileSide = null;
+        this.inspectorTarget = null;
+        void this.submitIntent({ type: 'ROLL' });
+      }
+    });
+
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.controller?.role === 'guest') this.controller.heartbeat();
     });
@@ -255,7 +376,10 @@ export class OasisApp {
     if (this.toastTimer !== null) { window.clearTimeout(this.toastTimer); this.toastTimer = null; }
     if (this.dieCalloutTimer !== null) { window.clearTimeout(this.dieCalloutTimer); this.dieCalloutTimer = null; }
     if (this.cutInTimer !== null) { window.clearTimeout(this.cutInTimer); this.cutInTimer = null; }
+    if (this.revealTimer !== null) { window.clearTimeout(this.revealTimer); this.revealTimer = null; }
+    if (this.banterTimer !== null) { window.clearTimeout(this.banterTimer); this.banterTimer = null; }
     this.cutIn = null;
+    this.revealState = null;
     this.currentActorIdx = null;
     for (const k of Object.keys(this.bubbleTimers)) window.clearTimeout(this.bubbleTimers[Number(k)]);
     this.bubbleTimers = {};
@@ -264,6 +388,12 @@ export class OasisApp {
   private startNewMatch(cfg: StartGameConfig, forcedSeed?: number): void {
     if (this.playMode === 'online') this.teardownOnline();
     this.clearTimers();
+    this.lastStartConfig = {
+      playerCount: cfg.playerCount,
+      kinds: cfg.kinds.slice(),
+      botLevel: cfg.botLevel,
+      playerNames: cfg.playerNames.slice(),
+    };
     const kinds: SeatKind[] = [];
     const seatModes: SeatMode[] = cfg.kinds.length > 0
       ? cfg.kinds
@@ -277,6 +407,7 @@ export class OasisApp {
     this.started = true;
     this.busy = false;
     this.tileSide = null;
+    this.inspectorTarget = null;
     this.legBanner = null;
     this.dieCallout = null;
     this.speechBubbles = {};
@@ -295,11 +426,21 @@ export class OasisApp {
     this.scheduleBotIfNeeded();
   }
 
+  private handleRematch(): void {
+    if (this.playMode === 'online' || !this.lastStartConfig) {
+      this.handleNewGame();
+      return;
+    }
+    this.hud.showStartModal(false);
+    this.startNewMatch(this.lastStartConfig);
+  }
+
   private handleNewGame(): void {
     this.clearTimers();
     this.started = false;
     this.busy = false;
     this.tileSide = null;
+    this.inspectorTarget = null;
     this.legBanner = null;
     this.dieCallout = null;
     this.cutIn = null;
@@ -549,6 +690,14 @@ export class OasisApp {
 
     this.busy = false;
     this.confirmHandoffIfSolo();
+    const postState: GameState = this.session.state;
+    if (postState.phase === 'GAME_OVER') {
+      this.legBanner = null;
+      this.inspectorTarget = null;
+      this.startOverallRevealIfNeeded(postState);
+      this.syncVisuals();
+      return;
+    }
     if (banner) {
       this.legBanner = banner;
       this.syncVisuals();
@@ -847,6 +996,11 @@ export class OasisApp {
       this.busy = false;
       this.draining = false;
       if (!this.fastForward) {
+        if (this.session.state.phase === 'GAME_OVER') {
+          this.legBanner = null;
+          this.inspectorTarget = null;
+          this.startOverallRevealIfNeeded(this.session.state);
+        }
         this.scene.syncState(this.session.state);
         this.syncVisuals();
       }
@@ -876,10 +1030,74 @@ export class OasisApp {
       return;
     }
     this.onRemoteThrow(target, kind);
+    // v7.3 Solo party banter: let a bot react playfully when hit/showered with props.
+    const botIndices = this.session.seats
+      .map((s, i) => (s.kind !== 'human' ? i : -1))
+      .filter((i) => i >= 0);
+    if (botIndices.length > 0) {
+      const fanIdx = botIndices.find((i) =>
+        this.session.state.players[i]?.legBets.some((b) => b.camel === target),
+      );
+      const speakerIdx = fanIdx ?? botIndices[this.banterSeq % botIndices.length]!;
+      const pool = SOLO_PROP_BANTER[kind];
+      const line = pool[this.banterSeq % pool.length]!;
+      this.banterSeq += 1;
+      if (this.banterTimer !== null) window.clearTimeout(this.banterTimer);
+      this.banterTimer = window.setTimeout(() => {
+        this.banterTimer = null;
+        if (this.started && this.session.state.phase !== 'GAME_OVER') {
+          this.say(speakerIdx, line, 2400);
+        }
+      }, 460);
+    }
   }
 
   private onRemoteThrow(target: CamelColor, kind: PropKind): void {
     this.scene.throwProp(target, kind);
+  }
+
+  private startOverallRevealIfNeeded(state: GameState): RevealOverlayState | null {
+    if (this.fastForward || this.revealState) return this.revealState;
+    const plan = buildOverallRevealPlan(state, this.session.seats);
+    if (plan.steps.length === 0) return null;
+    if (this.revealTimer !== null) {
+      window.clearTimeout(this.revealTimer);
+      this.revealTimer = null;
+    }
+    this.revealState = { plan, revealedCount: 0, done: false };
+    const stepDelayMs = Math.max(320, Math.round(680 / this.speed));
+    const advance = (): void => {
+      if (!this.revealState || this.revealState.done) return;
+      const nextCount = this.revealState.revealedCount + 1;
+      if (nextCount <= this.revealState.plan.steps.length) {
+        const step = this.revealState.plan.steps[nextCount - 1]!;
+        this.revealState = { ...this.revealState, revealedCount: nextCount };
+        this.audio.playCardTake();
+        if (step.isCorrect) this.audio.playCoinBurst(step.payout);
+        else this.audio.playTileBoo();
+        this.renderHud();
+        this.revealTimer = window.setTimeout(advance, stepDelayMs);
+      } else {
+        this.revealTimer = window.setTimeout(() => this.finishReveal(), Math.max(450, Math.round(900 / this.speed)));
+      }
+    };
+    this.revealTimer = window.setTimeout(advance, Math.max(220, Math.round(420 / this.speed)));
+    return this.revealState;
+  }
+
+  private finishReveal(): void {
+    if (this.revealTimer !== null) {
+      window.clearTimeout(this.revealTimer);
+      this.revealTimer = null;
+    }
+    if (this.revealState) {
+      this.revealState = {
+        ...this.revealState,
+        revealedCount: this.revealState.plan.steps.length,
+        done: true,
+      };
+    }
+    this.renderHud();
   }
 
   private prepareAwards(): void {
@@ -925,9 +1143,48 @@ export class OasisApp {
     } finally {
       this.fastForward = false;
       this.awards = null;
-        this.scene.syncState(this.session.state);
+      this.revealState = null;
+      this.scene.syncState(this.session.state);
       this.syncVisuals();
     }
+  }
+
+  /** Test helper for v7.3 E2E: finishes a local Solo match via bots and launches the Grand Finale Reveal. */
+  private finishLocalWithReveal(): { ok: boolean; turns: number; revealSteps: number } {
+    if (this.playMode !== 'local') return { ok: false, turns: 0, revealSteps: 0 };
+    this.clearTimers();
+    this.busy = false;
+    this.legBanner = null;
+    let turns = 0;
+    while (this.session.state.phase === 'PLAYER_TURN' && turns < 300) {
+      this.confirmHandoffIfSolo();
+      const cur = activePlayer(this.session.state);
+      if (this.session.handoffFor === cur.id) confirmHandoff(this.session);
+      const seed = nextBotSeed(this.session);
+      let intent: Intent;
+      if (turns < 3 && cur.hand.length > 0) {
+        // Ensure at least a couple overall bets exist so reveal sequence has cards to flip.
+        intent = { type: 'PLACE_OVERALL', category: turns % 2 === 0 ? 'WINNER' : 'LOSER', camel: cur.hand[0]! };
+      } else {
+        intent = normalPolicy.decide(playerView(this.session.state, cur.id), { playerId: cur.id, seed, deadlineMs: 40 });
+      }
+      const res = applyIntent(this.session, intent);
+      if (!res.ok) applyIntent(this.session, { type: 'ROLL' });
+      turns += 1;
+    }
+    this.awards = null;
+    this.revealState = null;
+    this.inspectorTarget = null;
+    this.scene.syncState(this.session.state);
+    const revealed = this.session.state.phase === 'GAME_OVER'
+      ? this.startOverallRevealIfNeeded(this.session.state)
+      : null;
+    this.syncVisuals();
+    return {
+      ok: this.session.state.phase === 'GAME_OVER',
+      turns,
+      revealSteps: revealed?.plan.steps.length ?? 0,
+    };
   }
 
   private onlineDebugInfo(): Record<string, unknown> {
@@ -969,12 +1226,19 @@ export class OasisApp {
   private syncVisuals(): void {
     this.confirmHandoffIfSolo();
     const st = this.session.state;
-    const finalStretch = this.started && st.phase === 'PLAYER_TURN'
-      && Object.entries(st.stacks).some(([key, stack]) => {
-        const pos = Number(key);
-        return Number.isFinite(pos) && pos >= 12 && stack.some((c) => c !== 'BLACK' && c !== 'WHITE');
-      });
+    let maxRacingSpace = 0;
+    for (const [key, stack] of Object.entries(st.stacks)) {
+      const pos = Number(key);
+      if (Number.isFinite(pos) && stack.some((c) => c !== 'BLACK' && c !== 'WHITE')) {
+        if (pos > maxRacingSpace) maxRacingSpace = pos;
+      }
+    }
+    const finalStretch = this.started && st.phase === 'PLAYER_TURN' && maxRacingSpace >= 12;
     this.audio.setTension(finalStretch);
+    const tensionProgress = this.started && st.phase === 'PLAYER_TURN'
+      ? Math.max(0, Math.min(1, (maxRacingSpace - 10) / 5))
+      : 0;
+    this.scene.setTensionProgress(tensionProgress);
     const online = this.playMode === 'online';
     const mine = !online || this.controller?.myPlayerId === activePlayer(st).id;
     const isHumanTurn = this.started && !this.busy && !this.legBanner && st.phase === 'PLAYER_TURN'
@@ -984,7 +1248,8 @@ export class OasisApp {
     if (isHumanTurn && this.tileSide) {
       const p = activePlayer(st);
       const spaces = legalTileSpaces(st, p);
-      this.scene.setHighlightedSpaces(spaces, this.tileSide);
+      const threats = computeTileThreatSpaces(st, spaces);
+      this.scene.setHighlightedSpaces(spaces, this.tileSide, threats);
     } else {
       this.scene.setHighlightedSpaces([], null);
     }
@@ -999,10 +1264,19 @@ export class OasisApp {
     const viewerId = online ? online.myPlayerId : null;
     const raw = this.session.state;
     const state = online && viewerId ? playerView(raw, viewerId) : raw;
+    const handoffFor = online ? null : this.session.handoffFor;
+
+    let inspector: BoardInspectorData | null = null;
+    if (this.inspectorTarget && this.started && !handoffFor && state.phase !== 'GAME_OVER') {
+      inspector = this.inspectorTarget.kind === 'camel'
+        ? { kind: 'camel', data: inspectCamel(state, this.session.seats, this.inspectorTarget.color) }
+        : { kind: 'space', data: inspectSpace(state, this.session.seats, this.inspectorTarget.space) };
+    }
+
     this.hud.render({
       state,
       seats: this.session.seats,
-      handoffFor: online ? null : this.session.handoffFor,
+      handoffFor,
       busy: this.busy,
       speed: this.speed,
       audio: {
@@ -1024,6 +1298,10 @@ export class OasisApp {
       viewerPlayerId: viewerId,
       online: online ? this.onlineViewModel(online) : null,
       awards: this.awards,
+      camera: { ...this.cameraState },
+      publicAssets: getPlayerPublicAssets(state),
+      inspector,
+      reveal: this.revealState,
     });
   }
 }

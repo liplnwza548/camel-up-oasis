@@ -1,8 +1,11 @@
-import { rankRacing } from '../sim/index.js';
+import { isRacing, rankRacing } from '../sim/index.js';
 import type { CamelColor, GameState, Intent, RacingColor, Side } from '../sim/index.js';
 import type { AwardRow } from './awards.js';
+import type { CamelInspection, PlayerPublicAssets, SpaceInspection } from './boardInspector.js';
+import type { CameraPreset } from './cameraRig.js';
 import type { PropKind } from './net/types.js';
 import { normalizeRoomCode } from './net/types.js';
+import type { OverallRevealPlan } from './overallReveal.js';
 import {
   CAMEL_ART_URLS,
   CAMEL_PALETTES,
@@ -30,6 +33,16 @@ export type SeatMode = 'human' | 'bot';
 export type BotLevel = 'easy' | 'normal' | 'hard';
 export type PlayMode = 'local' | 'online';
 export type SetupMode = 'solo' | 'passplay' | 'online';
+
+export type BoardInspectorData =
+  | { kind: 'camel'; data: CamelInspection }
+  | { kind: 'space'; data: SpaceInspection };
+
+export interface RevealOverlayState {
+  plan: OverallRevealPlan;
+  revealedCount: number;
+  done: boolean;
+}
 
 export interface HudSeat {
   playerId: string;
@@ -123,6 +136,10 @@ export interface HudViewModel {
   viewerPlayerId: string | null;
   online: OnlineViewModel | null;
   awards: AwardRow[] | null;
+  camera?: { preset: CameraPreset; autoFollow: boolean };
+  publicAssets?: PlayerPublicAssets[];
+  inspector?: BoardInspectorData | null;
+  reveal?: RevealOverlayState | null;
 }
 
 export interface HudCallbacks {
@@ -149,6 +166,13 @@ export interface HudCallbacks {
   onEmote: (id: string, text: string) => void;
   onThrowProp: (kind: PropKind) => void;
   onCopyInvite: (url: string) => void;
+  onCameraPreset?: (preset: CameraPreset) => void;
+  onCameraReset?: () => void;
+  onToggleAutoFollow?: () => void;
+  onRematch?: () => void;
+  onCloseInspector?: () => void;
+  onFocusInspector?: () => void;
+  onSkipReveal?: () => void;
 }
 
 type DockMode = 'leg' | 'tile' | 'overall';
@@ -251,11 +275,14 @@ export class OasisHud {
   private readonly alertsEl: HTMLElement;
   private readonly cutinEl: HTMLElement;
   private readonly dockEl: HTMLElement;
+  private readonly cameraEl: HTMLElement;
+  private readonly inspectorEl: HTMLElement;
   private readonly startEl: HTMLElement;
   private readonly settingsEl: HTMLElement;
   private readonly historyEl: HTMLElement;
   private readonly handoffEl: HTMLElement;
   private readonly rulesEl: HTMLElement;
+  private readonly revealEl: HTMLElement;
   private readonly gameOverEl: HTMLElement;
   private readonly lobbyEl: HTMLElement;
   private readonly partyEl: HTMLElement;
@@ -291,6 +318,13 @@ export class OasisHud {
   private wasBusy = false;
   private busyGuardUntil = 0;
   private guardTimer: number | null = null;
+  private readonly htmlCache = new WeakMap<HTMLElement, string>();
+
+  private setHtml(el: HTMLElement, html: string): void {
+    if (this.htmlCache.get(el) === html) return;
+    this.htmlCache.set(el, html);
+    el.innerHTML = html;
+  }
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -311,6 +345,14 @@ export class OasisHud {
     this.dockEl = document.createElement('section');
     this.dockEl.className = 'oasis-bottom-dock';
 
+    this.cameraEl = document.createElement('aside');
+    this.cameraEl.className = 'oasis-camera-rail is-hidden';
+    this.cameraEl.setAttribute('data-testid', 'camera-controls');
+    this.cameraEl.setAttribute('aria-label', 'ควบคุมมุมกล้อง');
+
+    this.inspectorEl = document.createElement('div');
+    this.inspectorEl.className = 'oasis-inspector-layer is-hidden';
+
     this.startEl = document.createElement('div');
     this.startEl.className = 'oasis-overlay';
 
@@ -326,6 +368,9 @@ export class OasisHud {
     this.rulesEl = document.createElement('div');
     this.rulesEl.className = 'oasis-overlay is-hidden';
 
+    this.revealEl = document.createElement('div');
+    this.revealEl.className = 'oasis-overlay is-reveal is-hidden';
+
     this.gameOverEl = document.createElement('div');
     this.gameOverEl.className = 'oasis-overlay is-hidden';
 
@@ -340,6 +385,8 @@ export class OasisHud {
       this.alertsEl,
       this.cutinEl,
       this.dockEl,
+      this.cameraEl,
+      this.inspectorEl,
       this.partyEl,
       this.startEl,
       this.lobbyEl,
@@ -347,6 +394,7 @@ export class OasisHud {
       this.historyEl,
       this.handoffEl,
       this.rulesEl,
+      this.revealEl,
       this.gameOverEl,
     );
     this.root.innerHTML = '';
@@ -372,6 +420,8 @@ export class OasisHud {
     if (this.vm) {
       this.renderTop(this.vm);
       this.renderDock(this.vm);
+      this.renderCamera(this.vm);
+      this.renderInspector(this.vm);
       this.renderParty(this.vm);
     }
   }
@@ -434,7 +484,10 @@ export class OasisHud {
       this.guardTimer = window.setTimeout(() => {
         this.guardTimer = null;
         this.busyGuardUntil = 0;
-        if (this.vm) this.renderDock(this.vm);
+        if (this.vm) {
+          this.renderDock(this.vm);
+          this.renderInspector(this.vm);
+        }
       }, 180);
     }
 
@@ -444,9 +497,12 @@ export class OasisHud {
     this.renderAlerts(vm);
     this.renderCutIn(vm);
     this.renderDock(vm);
+    this.renderCamera(vm);
+    this.renderInspector(vm);
     this.renderParty(vm);
     this.renderLobby(vm);
     this.renderHandoff(vm);
+    this.renderReveal(vm);
     this.renderGameOver(vm);
     if (this.historyOpen) this.renderHistory(vm);
   }
@@ -617,6 +673,26 @@ export class OasisHud {
         this.settingsEl.classList.add('is-hidden');
         this.rulesEl.classList.add('is-hidden');
         this.cb.onNewGame();
+      } else if (act === 'rematch') {
+        this.settingsEl.classList.add('is-hidden');
+        this.rulesEl.classList.add('is-hidden');
+        if (this.cb.onRematch) this.cb.onRematch();
+        else this.cb.onNewGame();
+      } else if (act === 'cam-preset') {
+        const preset = el.dataset.preset;
+        if (preset === 'overview' || preset === 'topdown' || preset === 'cinematic') {
+          this.cb.onCameraPreset?.(preset);
+        }
+      } else if (act === 'cam-reset') {
+        this.cb.onCameraReset?.();
+      } else if (act === 'cam-follow') {
+        this.cb.onToggleAutoFollow?.();
+      } else if (act === 'close-inspector') {
+        this.cb.onCloseInspector?.();
+      } else if (act === 'inspector-focus') {
+        this.cb.onFocusInspector?.();
+      } else if (act === 'skip-reveal') {
+        this.cb.onSkipReveal?.();
       } else if (act === 'online-avatar') {
         const idx = Number(el.dataset.idx);
         if (Number.isInteger(idx) && idx >= 0 && idx < 6) {
@@ -706,6 +782,8 @@ export class OasisHud {
         if (label) label.textContent = `${pct(v)}%`;
       }
     });
+
+    window.addEventListener('resize', () => this.syncCameraRailOffset(), { passive: true });
   }
 
   private renderTop(vm: HudViewModel): void {
@@ -723,6 +801,20 @@ export class OasisHud {
         const name = cleanName(seat.name, idx, seat.kind);
         const activeCls = idx === activeIdx ? ' is-active' : '';
         const glowCls = idx === activeIdx && myTurnGlow ? ' is-turn-glow' : '';
+        const pub = vm.publicAssets?.[idx];
+        let publicHtml = '';
+        if (pub && (pub.legBets.length > 0 || pub.tileOnBoardSpace !== null)) {
+          const shown = pub.legBets.slice(0, 4);
+          const extra = pub.legBets.length - shown.length;
+          const ticketsHtml = shown
+            .map((b) => `<span class="oasis-pub-ticket${b.camel === 'YELLOW' ? ' is-yellow' : ''}" style="--pub-col:${DIE_HEX[b.camel]}" title="ตั๋วรอบเล็กสี${THAI_COLOR[b.camel]} มูลค่า ${b.value}">${b.value}</span>`)
+            .join('');
+          const moreHtml = extra > 0 ? `<span class="oasis-pub-more">+${extra}</span>` : '';
+          const tileHtml = pub.tileOnBoardSpace !== null && pub.tileSide
+            ? `<span class="oasis-pub-tile is-${pub.tileSide.toLowerCase()}" title="วางไทล์ช่อง ${pub.tileOnBoardSpace}">${pub.tileSide === 'CHEER' ? '🌴' : '🌵'}${pub.tileOnBoardSpace}</span>`
+            : '';
+          publicHtml = `<div class="oasis-seat-public" data-testid="seat-public-${idx}">${ticketsHtml}${moreHtml}${tileHtml}</div>`;
+        }
         return `<div class="oasis-seat${activeCls}${glowCls}" data-seat-color="${idx % 4}" data-testid="seat-${idx}">
           <div class="oasis-seat-pointer"></div>
           <div class="oasis-avatar-frame">
@@ -730,13 +822,14 @@ export class OasisHud {
             <span class="oasis-coin-badge">${coins}</span>
           </div>
           <span class="oasis-seat-name">${esc(name)}</span>
+          ${publicHtml}
         </div>`;
       })
       .join('');
 
     // v6.2 (image 1): standings bar + brown dice bar are removed entirely; players
     // read the ranking from the 3D board. Only top-left players and top-right tools remain.
-    this.topEl.innerHTML = `
+    this.setHtml(this.topEl, `
       <div class="oasis-top-bar" data-players="${vm.seats.length}" data-testid="topbar">
         <div class="oasis-avatars-row">${seatsHtml}</div>
         <div class="oasis-utility-group">
@@ -756,7 +849,7 @@ export class OasisHud {
             ${UI_ICONS.menuGear}
           </button>
         </div>
-      </div>`;
+      </div>`);
   }
 
   private mountCutIn(cut: CutInData, img: HTMLImageElement): void {
@@ -828,21 +921,42 @@ export class OasisHud {
       parts.push(`<div class="oasis-toast">${esc(vm.toast)}</div>`);
     }
 
+    const hasToast = Boolean(vm.toast);
+    const hasLeg = Boolean(vm.legBanner && this.legKey && this.dismissedLegKey !== this.legKey);
     const bubbleKey = Object.keys(vm.speechBubbles)[0];
+    let bubbleInfo: { idx: number; name: string; text: string } | null = null;
     if (bubbleKey !== undefined) {
       const bubbleIdx = Number(bubbleKey);
       const seat = vm.seats[bubbleIdx];
       const text = vm.speechBubbles[bubbleIdx];
       if (seat && text) {
-        const name = cleanName(seat.name, bubbleIdx, seat.kind);
-        parts.push(`<div class="oasis-speech-pill" data-testid="speech-bubble" data-seat="${bubbleIdx}">
-          <span class="oasis-speech-pill-name">${esc(name)}</span>
-          <span class="oasis-speech-pill-text">${esc(text)}</span>
-        </div>`);
+        bubbleInfo = { idx: bubbleIdx, name: cleanName(seat.name, bubbleIdx, seat.kind), text };
       }
     }
 
-    if (vm.legBanner && this.legKey && this.dismissedLegKey !== this.legKey) {
+    // Fast in-place update when only the speech bubble is mounted so active
+    // speech pills never detach from the DOM when a bot speaks right after.
+    if (!hasToast && !hasLeg && bubbleInfo) {
+      const existing = this.alertsEl.querySelector<HTMLElement>('[data-testid="speech-bubble"]');
+      if (existing && this.alertsEl.children.length === 1) {
+        existing.dataset.seat = String(bubbleInfo.idx);
+        const nameEl = existing.querySelector<HTMLElement>('.oasis-speech-pill-name');
+        const textEl = existing.querySelector<HTMLElement>('.oasis-speech-pill-text');
+        if (nameEl && nameEl.textContent !== bubbleInfo.name) nameEl.textContent = bubbleInfo.name;
+        if (textEl && textEl.textContent !== bubbleInfo.text) textEl.textContent = bubbleInfo.text;
+        this.htmlCache.delete(this.alertsEl);
+        return;
+      }
+    }
+
+    if (bubbleInfo) {
+      parts.push(`<div class="oasis-speech-pill" data-testid="speech-bubble" data-seat="${bubbleInfo.idx}">
+        <span class="oasis-speech-pill-name">${esc(bubbleInfo.name)}</span>
+        <span class="oasis-speech-pill-text">${esc(bubbleInfo.text)}</span>
+      </div>`);
+    }
+
+    if (hasLeg && vm.legBanner) {
       const top2 = vm.legBanner.ranking.slice(0, 2);
       const podiumHtml = top2
         .map((c, i) => {
@@ -874,7 +988,7 @@ export class OasisHud {
         <button type="button" class="oasis-leg-continue-btn" data-action="dismiss-leg">${GLOSSARY.legContinue}</button>
       </div>`);
     }
-    this.alertsEl.innerHTML = parts.join('');
+    this.setHtml(this.alertsEl, parts.join(''));
   }
 
   private renderDock(vm: HudViewModel): void {
@@ -1075,14 +1189,65 @@ export class OasisHud {
       ${tabButton('overall', GLOSSARY.tabOverall, UI_ICONS.tabOverall)}
     </div>`;
 
-    this.dockEl.innerHTML = `
+    const statusInner = `${pillHtml}${timerHtml}${tabsHtml}${chipsRowHtml}`;
+    if (this.mode === 'leg') {
+      const statusStrip = this.dockEl.querySelector<HTMLElement>('.oasis-status-strip');
+      const cardFan = this.dockEl.querySelector<HTMLElement>('.oasis-leg-dock .oasis-card-fan');
+      const rollBtn = this.dockEl.querySelector<HTMLButtonElement>('[data-testid="roll-btn"]');
+      if (statusStrip && cardFan && rollBtn) {
+        this.setHtml(statusStrip, statusInner);
+        const ranked = rankRacing(vm.state);
+        const leaderCamel = ranked.length > 0 ? ranked[0] : null;
+        const rolledCount = Math.min(5, vm.state.revealed.length);
+        const ticketsLeft = vm.state.pyramidTicketsLeft;
+        const cardsInner = COLORS.map((c, idx) => {
+          const pile = vm.state.legBetPiles[c] ?? [];
+          const topVal = pile.length > 0 ? pile[0] : null;
+          const exhausted = topVal === null;
+          const fan = FAN_5[idx];
+          const disabled = !isHuman || exhausted;
+          const isLeader = leaderCamel === c;
+          const lastFive = topVal === 5 && pile.length === 1;
+          const picked = this.pickedCamel === c;
+          return `<button type="button" class="oasis-bet-card${isLeader ? ' is-leader' : ''}${lastFive ? ' is-last-five' : ''}${picked ? ' is-picked' : ''}" data-action="leg-bet" data-camel="${c}"
+            style="--fan-rot:${fan.rot}deg;--fan-y:${fan.y}px;--fan-z:${fan.z}"
+            ${disabled ? 'disabled' : ''} aria-label="รอบเล็กอูฐสี${THAI_COLOR[c]}">
+            ${createCamelCardArtHtml({
+              color: c,
+              valueLabel: exhausted ? 'หมด' : String(topVal),
+              remaining: pile.length,
+              variant: 'leg',
+              exhausted,
+            })}
+            ${isLeader ? `<span class="oasis-card-crown" aria-hidden="true">${LEADER_CROWN_ICON}</span>` : ''}
+          </button>`;
+        }).join('');
+        this.setHtml(cardFan, cardsInner);
+        const readyCls = isHuman && ticketsLeft > 0 ? ' is-ready' : '';
+        const lastDieCls = rolledCount === 4 ? ' is-last-die' : '';
+        rollBtn.className = `oasis-roll-btn${readyCls}${lastDieCls}`;
+        rollBtn.disabled = !isHuman || ticketsLeft <= 0;
+        const progEl = rollBtn.querySelector<HTMLElement>('[data-testid="roll-progress"]');
+        if (progEl) {
+          const progTxt = `${rolledCount}/5`;
+          if (progEl.textContent !== progTxt) progEl.textContent = progTxt;
+          progEl.setAttribute('aria-label', `เต๋าที่ออกแล้ว ${rolledCount} จาก 5`);
+        }
+        const countEl = rollBtn.querySelector<HTMLElement>('.oasis-roll-count');
+        if (countEl) {
+          const countTxt = `เหลือ ${ticketsLeft}`;
+          if (countEl.textContent !== countTxt) countEl.textContent = countTxt;
+        }
+        this.htmlCache.delete(this.dockEl);
+        return;
+      }
+    }
+
+    this.setHtml(this.dockEl, `
       <div class="oasis-status-strip">
-        ${pillHtml}
-        ${timerHtml}
-        ${tabsHtml}
-        ${chipsRowHtml}
+        ${statusInner}
       </div>
-      <div class="oasis-action-stage">${stageHtml}</div>`;
+      <div class="oasis-action-stage">${stageHtml}</div>`);
   }
 
   private renderStart(): void {
@@ -1224,7 +1389,7 @@ export class OasisHud {
         </div>
         <p class="oasis-online-note">รอเจ้าของห้องเริ่มเกม... ห้องจะเริ่มเองเมื่อพร้อม</p>`;
 
-    this.lobbyEl.innerHTML = `<div class="oasis-modal-card is-lobby-card" data-testid="online-lobby">
+    this.setHtml(this.lobbyEl, `<div class="oasis-modal-card is-lobby-card" data-testid="online-lobby">
       <div class="oasis-title-crest">
         <h2 class="oasis-title-heading" style="font-size:22px">ห้องออนไลน์</h2>
         <p class="oasis-title-sub">รหัสห้อง</p>
@@ -1233,13 +1398,145 @@ export class OasisHud {
       <button type="button" class="oasis-secondary-cta is-copy" data-action="copy-invite" data-testid="copy-invite">คัดลอกลิงก์ชวนเพื่อน</button>
       ${controls}
       <button type="button" class="oasis-link-btn" data-action="online-leave" data-testid="online-leave">ออกจากห้อง</button>
-    </div>`;
+    </div>`);
+  }
+
+  private syncCameraRailOffset(): void {
+    const topBottom = this.topEl.getBoundingClientRect().bottom;
+    if (topBottom > 0) {
+      this.cameraEl.style.top = `${Math.round(topBottom + 8)}px`;
+    }
+  }
+
+  private renderCamera(vm: HudViewModel): void {
+    const playing = !this.startVisible && vm.state.phase !== 'GAME_OVER' && (!vm.online || vm.online.phase === 'playing');
+    this.cameraEl.classList.toggle('is-hidden', !playing);
+    if (!playing) return;
+    this.syncCameraRailOffset();
+
+    const preset: CameraPreset = vm.camera?.preset ?? 'overview';
+    const autoFollow = vm.camera?.autoFollow ?? true;
+    this.setHtml(this.cameraEl, `<div class="oasis-camera-pill">
+      <button type="button" class="oasis-cam-btn${preset === 'overview' ? ' is-active' : ''}" data-action="cam-preset" data-preset="overview" data-testid="cam-overview" aria-pressed="${preset === 'overview'}" title="มุมมองรวม" aria-label="มุมมองรวม">🎯</button>
+      <button type="button" class="oasis-cam-btn${preset === 'topdown' ? ' is-active' : ''}" data-action="cam-preset" data-preset="topdown" data-testid="cam-topdown" aria-pressed="${preset === 'topdown'}" title="มุมมองด้านบน" aria-label="มุมมองด้านบน">🗺️</button>
+      <button type="button" class="oasis-cam-btn${preset === 'cinematic' ? ' is-active' : ''}" data-action="cam-preset" data-preset="cinematic" data-testid="cam-cinematic" aria-pressed="${preset === 'cinematic'}" title="มุมมองใกล้" aria-label="มุมมองใกล้">🎬</button>
+      <span class="oasis-cam-divider" aria-hidden="true"></span>
+      <button type="button" class="oasis-cam-btn" data-action="cam-reset" data-testid="cam-reset" title="รีเซ็ตมุมกล้อง" aria-label="รีเซ็ตมุมกล้อง">↺</button>
+      <button type="button" class="oasis-cam-btn is-follow${autoFollow ? ' is-active' : ''}" data-action="cam-follow" data-testid="cam-follow" aria-pressed="${autoFollow}" title="${autoFollow ? 'ปิดกล้องตามอูฐอัตโนมัติ' : 'เปิดกล้องตามอูฐอัตโนมัติ'}" aria-label="กล้องตามอูฐอัตโนมัติ">🎥</button>
+    </div>`);
+  }
+
+  private renderInspector(vm: HudViewModel): void {
+    const insp = vm.inspector ?? null;
+    const show = Boolean(insp) && !this.startVisible && vm.state.phase !== 'GAME_OVER' && (!vm.online || vm.online.phase === 'playing');
+    this.inspectorEl.classList.toggle('is-hidden', !show);
+    if (!show || !insp) {
+      this.setHtml(this.inspectorEl, '');
+      return;
+    }
+
+    const renderStack = (stack: readonly CamelColor[], highlight?: CamelColor): string =>
+      stack.length > 0
+        ? stack
+            .map((c) => {
+              const cur = c === highlight ? ' is-current' : '';
+              const light = c === 'YELLOW' || c === 'WHITE' ? ' is-light' : '';
+              return `<span class="oasis-insp-stack-chip${cur}${light}" style="--stack-col:${DIE_HEX[c]}">${THAI_COLOR[c]}</span>`;
+            })
+            .join('<span class="oasis-insp-stack-sep" aria-hidden="true">›</span>')
+        : '<span class="oasis-insp-muted">ช่องว่าง</span>';
+
+    if (insp.kind === 'camel') {
+      const d = insp.data;
+      const racingColor: RacingColor | null = isRacing(d.color) ? d.color : null;
+      const title = d.isCrazy ? `อูฐบ้าสี${THAI_COLOR[d.color]}` : `อูฐสี${THAI_COLOR[d.color]}`;
+      const portraitHtml = racingColor
+        ? `<div class="oasis-insp-portrait" style="--insp-col:${DIE_HEX[racingColor]}"><img class="oasis-insp-art" src="${CAMEL_ART_URLS[racingColor]}" alt="${esc(title)}" draggable="false" /></div>`
+        : `<div class="oasis-insp-portrait is-crazy is-${d.color.toLowerCase()}" style="--insp-col:${DIE_HEX[d.color]}"><span class="oasis-insp-crazy-crest" aria-hidden="true">🐪</span></div>`;
+      const rankText = d.rank !== null ? `อันดับ ${d.rank}` : 'วิ่งถอยหลัง';
+      const dieText = d.dieRolledThisLeg
+        ? (d.diePipsThisLeg !== null ? `เต๋าออกแล้ว (${d.diePipsThisLeg} แต้ม)` : 'เต๋าเทาออกแล้ว (อีกตัวเดิน)')
+        : 'เต๋ายังอยู่ในพีระมิด';
+      const holdersHtml = d.isCrazy
+        ? '<span class="oasis-insp-muted">อูฐบ้าไม่มีตั๋วรอบเล็ก</span>'
+        : d.legTicketHolders.length > 0
+          ? d.legTicketHolders
+              .map((h) => `<span class="oasis-insp-holder"><strong>${esc(h.name)}</strong> (${h.values.join(', ')})</span>`)
+              .join('')
+          : '<span class="oasis-insp-muted">ยังไม่มีใครแทง</span>';
+      const betBtn = racingColor && this.canActNow() && d.nextLegTicketValue !== null
+        ? `<button type="button" class="oasis-insp-btn is-bet" data-action="leg-bet" data-camel="${racingColor}" data-testid="inspector-bet-btn">แทงใบ ${d.nextLegTicketValue}</button>`
+        : '';
+
+      this.setHtml(this.inspectorEl, `<div class="oasis-inspector-card is-camel" data-testid="board-inspector" data-kind="camel" data-camel="${d.color}">
+        <div class="oasis-insp-head">
+          ${portraitHtml}
+          <div class="oasis-insp-title-wrap">
+            <div class="oasis-insp-title">${esc(title)}</div>
+            <div class="oasis-insp-pills">
+              <span class="oasis-insp-pill">ช่อง ${d.space}</span>
+              <span class="oasis-insp-pill is-rank">${rankText}</span>
+            </div>
+          </div>
+          <button type="button" class="oasis-insp-close" data-action="close-inspector" data-testid="inspector-close-btn" aria-label="ปิดหน้าต่างตรวจสอบ">✕</button>
+        </div>
+        <div class="oasis-insp-body">
+          <div class="oasis-insp-row">
+            <span class="oasis-insp-label">กองอูฐ (ล่าง ➔ บน)</span>
+            <div class="oasis-insp-stack">${renderStack(d.stackOrder, d.color)}</div>
+          </div>
+          <div class="oasis-insp-row is-inline">
+            <span class="oasis-insp-label">สถานะเต๋า</span>
+            <span class="oasis-insp-die${d.dieRolledThisLeg ? ' is-rolled' : ''}">${dieText}</span>
+          </div>
+          <div class="oasis-insp-row">
+            <span class="oasis-insp-label">ผู้ถือตั๋วรอบเล็ก</span>
+            <div class="oasis-insp-holders">${holdersHtml}</div>
+          </div>
+        </div>
+        <div class="oasis-insp-actions">
+          <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">🎯 โฟกัส</button>
+          ${betBtn}
+        </div>
+      </div>`);
+      return;
+    }
+
+    const d = insp.data;
+    const tileHtml = d.tile
+      ? `<span class="oasis-insp-tile-badge is-${d.tile.side.toLowerCase()}">${d.tile.side === 'CHEER' ? '🌴 ไทล์เชียร์ +1' : '🌵 ไทล์โห่ -1'}</span><span class="oasis-insp-owner">ของ ${esc(d.tile.ownerName)}</span>`
+      : '<span class="oasis-insp-muted">ไม่มีไทล์บนช่องนี้</span>';
+
+    this.setHtml(this.inspectorEl, `<div class="oasis-inspector-card is-space" data-testid="board-inspector" data-kind="space" data-space="${d.space}">
+      <div class="oasis-insp-head">
+        <div class="oasis-insp-space-badge">${d.space}</div>
+        <div class="oasis-insp-title-wrap">
+          <div class="oasis-insp-title">ช่องที่ ${d.space}</div>
+          <div class="oasis-insp-pills">
+            <span class="oasis-insp-pill">${d.stack.length > 0 ? `มีอูฐ ${d.stack.length} ตัว` : 'ช่องว่าง'}</span>
+          </div>
+        </div>
+        <button type="button" class="oasis-insp-close" data-action="close-inspector" data-testid="inspector-close-btn" aria-label="ปิดหน้าต่างตรวจสอบ">✕</button>
+      </div>
+      <div class="oasis-insp-body">
+        <div class="oasis-insp-row">
+          <span class="oasis-insp-label">อูฐบนช่อง (ล่าง ➔ บน)</span>
+          <div class="oasis-insp-stack">${renderStack(d.stack)}</div>
+        </div>
+        <div class="oasis-insp-row is-inline">
+          <span class="oasis-insp-label">ไทล์</span>
+          <div class="oasis-insp-tile-info">${tileHtml}</div>
+        </div>
+      </div>
+      <div class="oasis-insp-actions">
+        <button type="button" class="oasis-insp-btn is-focus" data-action="inspector-focus" data-testid="inspector-focus-btn">🎯 โฟกัส</button>
+      </div>
+    </div>`);
   }
 
   private renderParty(vm: HudViewModel): void {
     const playing = !this.startVisible && vm.state.phase !== 'GAME_OVER' && (!vm.online || vm.online.phase === 'playing');
-    const humans = vm.seats.filter((s) => s.kind === 'human').length;
-    const showParty = playing && (Boolean(vm.online) || humans > 1);
+    const showParty = playing;
     this.partyEl.classList.toggle('is-hidden', !showParty);
     if (!showParty) {
       this.emoteOpen = false;
@@ -1252,14 +1549,14 @@ export class OasisHud {
       (e) => `<button type="button" class="oasis-emote-btn" data-action="emote" data-id="${e.id}" data-testid="emote-${e.id}" style="--tone:${e.tone}" title="${esc(e.label)}"><span class="oasis-emote-glyph">${e.glyph}</span><span class="oasis-emote-label">${esc(e.label)}</span></button>`,
     ).join('');
 
-    this.partyEl.innerHTML = `
+    this.setHtml(this.partyEl, `
       <div class="oasis-party-sheet${this.emoteOpen ? '' : ' is-hidden'}" data-testid="party-sheet">
         <div class="oasis-party-sheet-label">ปาของป่วนกระดาน</div>
         <div class="oasis-party-sheet-props">${propsHtml}</div>
         <div class="oasis-party-sheet-label">ส่งอารมณ์</div>
         <div class="oasis-party-sheet-emotes" data-testid="emote-bar">${emotesHtml}</div>
       </div>
-      <button type="button" class="oasis-party-fab${this.emoteOpen ? ' is-open' : ''}" data-action="emote-toggle" data-testid="oasis-party-fab" aria-expanded="${this.emoteOpen}" aria-label="ปาของและส่งอารมณ์">${this.emoteOpen ? '✕' : '🎉'}</button>`;
+      <button type="button" class="oasis-party-fab${this.emoteOpen ? ' is-open' : ''}" data-action="emote-toggle" data-testid="oasis-party-fab" aria-expanded="${this.emoteOpen}" aria-label="ปาของและส่งอารมณ์">${this.emoteOpen ? '✕' : '🎉'}</button>`);
   }
 
   private renderSettings(): void {
@@ -1374,8 +1671,80 @@ export class OasisHud {
     </div>`;
   }
 
+  private renderReveal(vm: HudViewModel): void {
+    const rev = vm.reveal ?? null;
+    const show = Boolean(rev && !rev.done && vm.state.phase === 'GAME_OVER');
+    this.revealEl.classList.toggle('is-hidden', !show);
+    if (!show || !rev) {
+      if (this.revealEl.innerHTML !== '') this.revealEl.innerHTML = '';
+      return;
+    }
+
+    const { plan, revealedCount } = rev;
+    const clampedCount = Math.max(0, Math.min(plan.steps.length, revealedCount));
+    const indexed = plan.steps.map((step, globalIdx) => ({ step, globalIdx }));
+    const winnerAll = indexed.filter((item) => item.step.category === 'WINNER');
+    const loserAll = indexed.filter((item) => item.step.category === 'LOSER');
+
+    const renderPile = (items: typeof indexed, label: string, icon: string, kindCls: string): string => {
+      const revealed = items.filter((item) => item.globalIdx < clampedCount);
+      const remaining = items.length - revealed.length;
+      const cardsHtml = items.length === 0
+        ? '<div class="oasis-reveal-empty">ไม่มีการ์ดในกองนี้</div>'
+        : `${revealed
+            .map(({ step, globalIdx }) => {
+              const newestCls = globalIdx === clampedCount - 1 ? ' is-newest' : ' is-settled';
+              const payCls = step.isCorrect ? ' is-pos' : ' is-neg';
+              const payText = step.payout > 0 ? `+${step.payout}` : String(step.payout);
+              const lightCls = step.camel === 'YELLOW' ? ' is-yellow' : '';
+              return `<div class="oasis-reveal-card${newestCls}${step.isCorrect ? ' is-hit' : ' is-miss'}" data-testid="reveal-card" data-category="${step.category}">
+                <span class="oasis-reveal-player">${esc(step.playerName)}</span>
+                <span class="oasis-reveal-camel${lightCls}" style="--rev-col:${DIE_HEX[step.camel]}">สี${THAI_COLOR[step.camel]}</span>
+                <span class="oasis-reveal-payout${payCls}">${payText}🪙</span>
+              </div>`;
+            })
+            .join('')}${remaining > 0 ? `<div class="oasis-reveal-pending">รอเปิดอีก ${remaining} ใบ…</div>` : ''}`;
+
+      return `<section class="oasis-reveal-section ${kindCls}">
+        <div class="oasis-reveal-sec-head">
+          <span class="oasis-reveal-sec-title">${icon} ${label}</span>
+          <span class="oasis-reveal-sec-count">${revealed.length}/${items.length}</span>
+        </div>
+        <div class="oasis-reveal-list">${cardsHtml}</div>
+      </section>`;
+    };
+
+    const gridHtml = `${renderPile(winnerAll, 'กองทายแชมป์', '👑', 'is-winner')}${renderPile(loserAll, 'กองทายบ๊วย', '🐢', 'is-loser')}`;
+    const shellKey = `${plan.winnerCamel}:${plan.loserCamel}:${plan.steps.length}`;
+    const existingShell = this.revealEl.querySelector<HTMLElement>('[data-testid="overall-reveal"]');
+    if (existingShell && existingShell.dataset.shellKey === shellKey) {
+      const grid = existingShell.querySelector<HTMLElement>('[data-reveal-grid]');
+      if (grid && grid.innerHTML !== gridHtml) grid.innerHTML = gridHtml;
+      return;
+    }
+
+    this.revealEl.innerHTML = `<div class="oasis-modal-card is-reveal-card" data-testid="overall-reveal" data-shell-key="${shellKey}">
+      <div class="oasis-title-crest oasis-reveal-crest">
+        <h2 class="oasis-title-heading">เปิดไพ่ทายผลรอบใหญ่!</h2>
+        <div class="oasis-reveal-targets">
+          <span class="oasis-reveal-target is-winner">
+            <span class="oasis-reveal-dot" style="background:${DIE_HEX[plan.winnerCamel]}"></span>
+            👑 แชมป์: สี${THAI_COLOR[plan.winnerCamel]}
+          </span>
+          <span class="oasis-reveal-target is-loser">
+            <span class="oasis-reveal-dot" style="background:${DIE_HEX[plan.loserCamel]}"></span>
+            🐢 บ๊วย: สี${THAI_COLOR[plan.loserCamel]}
+          </span>
+        </div>
+      </div>
+      <div class="oasis-reveal-grid" data-reveal-grid>${gridHtml}</div>
+      <button type="button" class="oasis-primary-cta oasis-reveal-skip" data-action="skip-reveal" data-testid="skip-reveal-btn">ข้ามไปสรุปผล ➔</button>
+    </div>`;
+  }
+
   private renderGameOver(vm: HudViewModel): void {
-    const over = vm.state.phase === 'GAME_OVER';
+    const revealActive = Boolean(vm.reveal && !vm.reveal.done);
+    const over = vm.state.phase === 'GAME_OVER' && !revealActive;
     this.gameOverEl.classList.toggle('is-hidden', !over);
     if (!over) return;
 
@@ -1417,7 +1786,7 @@ export class OasisHud {
       <div class="oasis-podium-list" data-testid="podium-list">
         ${podiumHtml}
       </div>
-      <button type="button" class="oasis-primary-cta" data-action="new-game" data-testid="new-game-btn">${GLOSSARY.playAgain}</button>
+      <button type="button" class="oasis-primary-cta" data-action="rematch" data-testid="new-game-btn">${GLOSSARY.playAgain}</button>
       <button type="button" class="oasis-secondary-cta is-home" data-action="new-game" data-testid="home-btn">${GLOSSARY.home}</button>
     </div>`;
   }

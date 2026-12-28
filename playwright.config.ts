@@ -23,6 +23,10 @@ export default defineConfig({
       name: 'oasis-v4',
       testMatch: /oasis-v4-online\.spec\.ts/,
     },
+    {
+      name: 'oasis-v7',
+      testMatch: /oasis-v7\.spec\.ts/,
+    },
   ],
   webServer: {
     command: 'npm run build && npx vite preview --port 4173 --strictPort',

@@ -157,7 +157,7 @@ describe('Oasis v7 CameraRig — zoom, presets, reset, and focusOn', () => {
 
   it('applies overview, topdown, and cinematic presets while preserving yaw, and reset restores defaults', () => {
     const rig = new CameraRig();
-    rig.configureViewport(1280, 720); // defaultDistance = 29, defaultPitch = 0.86
+    rig.configureViewport(1280, 720); // defaultDistance = 35, defaultPitch = 0.86
 
     rig.orbitBy(-100, 0);
     const userYaw = rig.snapshot().targetYaw;
@@ -167,7 +167,7 @@ describe('Oasis v7 CameraRig — zoom, presets, reset, and focusOn', () => {
     let snap = rig.snapshot();
     expect(snap.preset).toBe('topdown');
     expect(snap.targetPitch).toBeCloseTo(1.46, 5);
-    expect(snap.targetDistance).toBeCloseTo(29 * 0.96, 5);
+    expect(snap.targetDistance).toBeCloseTo(35 * 0.96, 5);
     expect(snap.targetFocusX).toBe(0);
     expect(snap.targetFocusZ).toBe(0);
     expect(snap.targetYaw).toBeCloseTo(userYaw, 6);
@@ -177,7 +177,7 @@ describe('Oasis v7 CameraRig — zoom, presets, reset, and focusOn', () => {
     snap = rig.snapshot();
     expect(snap.preset).toBe('cinematic');
     expect(snap.targetPitch).toBeCloseTo(0.32, 5);
-    expect(snap.targetDistance).toBeCloseTo(Math.max(13, 29 * 0.62), 5);
+    expect(snap.targetDistance).toBeCloseTo(Math.max(13, 35 * 0.62), 5);
     expect(snap.targetFocusX).toBeCloseTo(4, 5);
     expect(snap.targetFocusZ).toBeCloseTo(3, 5);
     expect(snap.targetYaw).toBeCloseTo(userYaw, 6);
@@ -186,7 +186,7 @@ describe('Oasis v7 CameraRig — zoom, presets, reset, and focusOn', () => {
     snap = rig.snapshot();
     expect(snap.preset).toBe('overview');
     expect(snap.targetPitch).toBeCloseTo(0.86, 5);
-    expect(snap.targetDistance).toBeCloseTo(29, 5);
+    expect(snap.targetDistance).toBeCloseTo(35, 5);
     expect(snap.targetFocusX).toBe(0);
     expect(snap.targetFocusZ).toBe(0);
     expect(snap.targetYaw).toBeCloseTo(userYaw, 6);
@@ -201,7 +201,7 @@ describe('Oasis v7 CameraRig — zoom, presets, reset, and focusOn', () => {
     expect(snap.targetYaw).toBe(0);
     expect(snap.yaw).toBeCloseTo(0, 4);
     expect(snap.pitch).toBeCloseTo(0.86, 4);
-    expect(snap.distance).toBeCloseTo(29, 4);
+    expect(snap.distance).toBeCloseTo(35, 4);
     expect(snap.focusX).toBeCloseTo(0, 4);
     expect(snap.focusZ).toBeCloseTo(0, 4);
   });
@@ -304,7 +304,7 @@ describe('Oasis v7 CameraRig — viewport framing & HUD-safe viewOffsetY', () =>
     expect(landscape.mode).toBe('landscape');
     expect(landscape.fov).toBe(38);
     expect(landscape.viewOffsetY).toBeGreaterThan(0);
-    expect(landscape.viewOffsetY).toBeCloseTo(720 * 0.075, 4);
+    expect(landscape.viewOffsetY).toBeCloseTo(720 * 0.11, 4);
 
     const poseL = rig.step(1 / 60);
     expect(poseL.lookX).toBe(0);

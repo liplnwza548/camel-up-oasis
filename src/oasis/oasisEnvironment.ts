@@ -425,7 +425,9 @@ export class OasisEnvironment {
     return item;
   }
 
-  public build(): void {
+  private animTickAcc = 0;
+
+  public build(options: { enableIbl?: boolean } = {}): void {
     if (this.disposed) return;
     if (this.built) {
       this.cleanupVisuals();
@@ -433,7 +435,9 @@ export class OasisEnvironment {
     this.built = true;
     this.scene.add(this.root);
 
-    this.buildEnvironmentMap();
+    if (options.enableIbl !== false) {
+      this.buildEnvironmentMap();
+    }
     this.buildSkyAndHorizon();
     this.buildUpgradedWater();
     this.buildBazaarPennants();
@@ -1029,28 +1033,30 @@ export class OasisEnvironment {
       this.lanternAuraMat.opacity = max(0.08, baseAura + pulse * 0.08);
     }
 
-    // 3. Gentle desert breeze flutter on bazaar pennants
-    if (this.pennantFlags && this.pennants.length > 0) {
-      for (let i = 0; i < this.pennants.length; i += 1) {
-        const f = this.pennants[i]!;
-        const flutter = f.tiltZ + sin(t * 3.1 + f.phase) * 0.16 + sin(t * 5.4 + f.phase * 1.7) * 0.05;
-        this.pennantDummy.position.set(f.x, f.y, f.z);
-        this.pennantDummy.rotation.set(flutter, f.rotY, 0);
-        this.pennantDummy.scale.setScalar(f.scale);
-        this.pennantDummy.updateMatrix();
-        this.pennantFlags.setMatrixAt(i, this.pennantDummy.matrix);
-      }
-      this.pennantFlags.instanceMatrix.needsUpdate = true;
-    }
-
-    // 4. Spectator crowd ambient bob + cheer bounce decay
+    // 3 & 4. Gentle desert breeze pennants + spectator crowd (30Hz idle, full FPS while cheering)
     if (this.cheerRemaining > 0) {
       this.cheerRemaining = max(0, this.cheerRemaining - safeDt);
       if (this.cheerRemaining === 0) {
         this.cheerIntensity = 0;
       }
     }
-    this.updateSpectatorMatrices(t);
+    this.animTickAcc += safeDt;
+    if (this.cheerRemaining > 0 || this.animTickAcc >= 0.033) {
+      this.animTickAcc = 0;
+      if (this.pennantFlags && this.pennants.length > 0) {
+        for (let i = 0; i < this.pennants.length; i += 1) {
+          const f = this.pennants[i]!;
+          const flutter = f.tiltZ + sin(t * 3.1 + f.phase) * 0.16 + sin(t * 5.4 + f.phase * 1.7) * 0.05;
+          this.pennantDummy.position.set(f.x, f.y, f.z);
+          this.pennantDummy.rotation.set(flutter, f.rotY, 0);
+          this.pennantDummy.scale.setScalar(f.scale);
+          this.pennantDummy.updateMatrix();
+          this.pennantFlags.setMatrixAt(i, this.pennantDummy.matrix);
+        }
+        this.pennantFlags.instanceMatrix.needsUpdate = true;
+      }
+      this.updateSpectatorMatrices(t);
+    }
   }
 
   private cleanupVisuals(): void {

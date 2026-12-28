@@ -45,7 +45,7 @@ const ORBIT_YAW_SPEED = 0.0065;
 const ORBIT_PITCH_SPEED = 0.005;
 const WHEEL_ZOOM_SPEED = 0.015;
 const DAMPING_RATE = 9;
-const DEFAULT_LANDSCAPE_DISTANCE = 29;
+const DEFAULT_LANDSCAPE_DISTANCE = 35;
 const DEFAULT_LANDSCAPE_PITCH = 0.86;
 const DEFAULT_PORTRAIT_PITCH = 0.88;
 const ASPECT_RESET_THRESHOLD = 0.08;
@@ -110,7 +110,7 @@ export class CameraRig {
     const aspect = safeW / safeH;
     const mode: 'portrait' | 'landscape' = aspect < 0.95 ? 'portrait' : 'landscape';
     const fov = mode === 'portrait' ? 44 : 38;
-    const viewOffsetY = mode === 'portrait' ? safeH * 0.055 : safeH * 0.075;
+    const viewOffsetY = mode === 'portrait' ? safeH * 0.055 : safeH * 0.11;
 
     const nextDefaultDistance = clamp(
       mode === 'portrait'
